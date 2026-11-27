@@ -1,0 +1,29 @@
+# Tham số giao dịch Việt Nam cho backtest.
+# Đây là tham số, không phải hằng số: kiểm tra lại với văn bản gốc trước khi dùng cho tiền thật.
+effective_date: 2026-11-27
+investor_type: individual          # cá nhân trong nước
+
+fees:
+  buy_fee: 0.0015                  # phí môi giới chiều mua (tùy công ty chứng khoán)
+  sell_fee: 0.0015                 # phí môi giới chiều bán
+  sell_tax: 0.001                  # thuế TNCN 0,1% giá trị bán (cá nhân)
+  dividend_tax: 0.05               # thuế cổ tức tiền mặt (cá nhân)
+
+lot_size: 100
+settlement_days: 2                 # T+2; bán được từ chiều T+2
+short_selling: false
+
+price_limit:                       # biên độ so với giá tham chiếu
+  HOSE: 0.07
+  HNX: 0.10
+  UPCOM: 0.15
+
+tick_size_hose:                    # bước giá cổ phiếu HOSE (đồng)
+  - {max_price: 10000, tick: 10}   # giá < 10.000đ
+  - {max_price: 50000, tick: 50}   # 10.000đ đến dưới 50.000đ
+  - {max_price: null, tick: 100}   # từ 50.000đ
+tick_size_other: 100               # HNX, UPCoM
+
+liquidity:
+  max_pct_adv: 0.10                # lệnh mỗi mã tối đa 10% giá trị giao dịch bình quân
+  adv_window: 20                   # số phiên tính ADV

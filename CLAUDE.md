@@ -1,0 +1,48 @@
+# CLAUDE.md · Dự án quant cổ phiếu Việt Nam (vn-quant)
+
+## Mục tiêu dự án
+Chiến lược "Danh mục VN100 kỷ luật", phiên bản 1: chỉ mua, tái cân bằng hằng tháng.
+Tín hiệu momentum 12-1 và biến động thấp → chọn top 20 → phân bổ (chia đều / ERC / HRP)
+→ nhắm mục tiêu biến động → backtest theo luật Việt Nam → tearsheet.
+Phiên bản 1 ưu tiên đúng và đơn giản: KHÔNG dùng ML, CPPI, Black-Litterman.
+
+## Môi trường
+- Windows, PowerShell, conda env `finance`. Đường dẫn dùng pathlib, không viết cứng dấu "\".
+- Thư viện: pandas, numpy, scipy, scikit-learn, matplotlib, pyarrow, pytest, pyyaml, vnstock.
+- Dữ liệu lưu dạng parquet trong data/ (không đưa lên Git).
+
+## Cấu trúc
+- src/data.py (tầng 1) · src/signals.py (2) · src/risk_model.py (3) · src/portfolio.py (4)
+- src/risk_control.py (5) · src/backtest.py (6) · src/metrics.py (7)
+- config/market.yaml: luật giao dịch · tests/: pytest · notebooks/: khám phá
+- logs/experiments.csv: nhật ký mọi lần chạy backtest
+
+## Dữ liệu
+- Giá điều chỉnh: data/prices_adj.parquet (chỉ để tính lợi suất).
+- Giá thô, giá tham chiếu, khối lượng: data/prices_raw.parquet (lô, bước giá, trần/sàn, ADV).
+- Không bao giờ dùng giá thô để tính lợi suất, không dùng giá điều chỉnh để kiểm tra trần/sàn.
+- Vũ trụ theo thời điểm: data/universe.parquet (True/False, ngày × mã). Không dùng danh sách mã hiện tại cho quá khứ.
+- Không ffill/fillna giá hoặc lợi suất nếu chưa hỏi. Ngày tạm ngừng giữ NaN và đánh dấu.
+- Bảng dữ liệu dạng rộng: index là ngày giao dịch (DatetimeIndex, tăng dần), cột là mã.
+
+## Chống look-ahead
+- Tín hiệu, tỷ trọng tính tại đóng cửa ngày t chỉ được giao dịch từ phiên t+1.
+- Ước lượng (Σ, chuẩn hóa, fit mô hình) chỉ dùng cửa sổ dữ liệu quá khứ.
+- Không dùng shift(-k), rolling(center=True), bfill ngoài hàm tạo nhãn.
+- Mọi hàm tín hiệu phải có test "phá dữ liệu tương lai": làm hỏng dữ liệu sau ngày D thì kết quả trước D không đổi.
+
+## Luật giao dịch Việt Nam
+- Đọc từ config/market.yaml, không viết cứng trong code.
+- Chỉ mua, không bán khống. Lô 100 cổ phiếu. Mua ngày T: hàng về, bán được từ chiều T+2.
+- Giá đóng cửa bằng giá sàn: không bán được. Bằng giá trần: không mua được.
+- Phí mua, phí bán, thuế bán 0,1% là ba tham số riêng.
+- Lệnh mỗi mã không vượt max_pct_adv × ADV.
+
+## Quy trình làm việc
+- Lập kế hoạch và liệt kê giả định trước khi viết code; chờ duyệt với việc lớn.
+- Mỗi lần chỉ làm một module. Chỉ sửa các file được nêu tên.
+- Mỗi hàm mới có test pytest. Chạy toàn bộ test trước khi báo xong.
+- Không tự tối ưu tham số để tăng Sharpe. Mọi lần chạy backtest ghi một dòng vào logs/experiments.csv, kể cả khi kết quả xấu.
+- Gặp lỗi: không bọc try/except để bỏ qua, không tắt cảnh báo; báo lại nguyên nhân.
+- Kết thúc mỗi phiên: tóm tắt đã làm gì, còn gì chưa làm, giả định nào cần xác nhận.
+- Viết chú thích và báo cáo bằng tiếng Việt; tên biến, tên hàm bằng tiếng Anh.
