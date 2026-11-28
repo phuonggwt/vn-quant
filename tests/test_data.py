@@ -7,8 +7,16 @@ import pandas as pd
 import pytest
 
 from src.config import load_market_config, tick_size
+from src import synthetic
 from src.data import (
     DataValidationError,
+    adjustment_factors,
+    flags,
+    normalize_prices,
+    price_limits,
+    returns,
+    to_wide,
+    universe,
     validate_bars,
     validate_corporate_actions,
     validate_index_membership,
@@ -300,7 +308,7 @@ BAD_CASES = {
         ("extra_column", _add_extra_col),
         ("duplicate_row", _duplicate_first_row),
         ("end_before_start", _end_before_start("start_date", "end_date")),
-        ("bad_index", _set("index", "VN30")),
+        ("bad_index", _set("index", "HNX30")),
         ("date_as_text", _dates_as_text("start_date")),
         ("overlapping_periods", _membership_overlap),
     ],
@@ -343,3 +351,370 @@ def test_error_message_names_table_and_column(market):
     bad = _set("close", -1.0)(market["bars"])
     with pytest.raises(DataValidationError, match=r"\[bars\].*'close'"):
         validate_bars(bad)
+
+
+# ---------------------------------------------------------------------------
+# Giá điều chỉnh, lợi suất, vũ trụ, cờ giao dịch (mốc 1a phần 2)
+# ---------------------------------------------------------------------------
+
+PRICE_COLS = ["open", "high", "low", "close", "ref_price"]
+
+
+@pytest.fixture(scope="module")
+def wide(market, cfg):
+    return to_wide(market["bars"], cfg)
+
+
+@pytest.fixture(scope="module")
+def rets(wide):
+    return returns(wide["close_adj"])
+
+
+@pytest.fixture(scope="module")
+def fl(market, cfg):
+    return flags(market["bars"], market["listings"], cfg)
+
+
+@pytest.fixture(scope="module")
+def events(market, cfg):
+    return adjustment_factors(market["bars"], cfg)
+
+
+@pytest.fixture(scope="module")
+def calendar(market):
+    return pd.DatetimeIndex(np.sort(market["bars"]["date"].unique()))
+
+
+@pytest.fixture(scope="module")
+def vn100(market, calendar):
+    return universe(market["index_membership"], calendar, index="VN100")
+
+
+def _noisy_bars(market, eps=1e-6, seed=7):
+    """Cộng nhiễu đều ±eps vào mọi cột giá (mô phỏng sai số dấu phẩy động của dữ liệu thật)."""
+    b = market["bars"].copy()
+    rng = np.random.default_rng(seed)
+    for col in PRICE_COLS:
+        b[col] = b[col] + rng.uniform(-eps, eps, len(b))
+    return b
+
+
+# --- normalize_prices -------------------------------------------------------
+
+
+def test_normalize_prices_rounds_to_whole_dong(market):
+    b = market["bars"].head(3).copy()
+    original = list(b["close"])
+    b["close"] = b["close"] + [-1e-5, 1e-5, 0.4]  # ví dụ 95799.99999, 95800.00001
+    before = b.copy()
+    out = normalize_prices(b)
+    assert list(out["close"]) == original
+    assert out["close"].dtype == "float64"
+    pd.testing.assert_frame_equal(b, before)  # không sửa đầu vào
+    validate_bars(out)
+
+
+def test_normalize_prices_is_identity_on_synthetic(market):
+    pd.testing.assert_frame_equal(normalize_prices(market["bars"]), market["bars"])
+
+
+# --- to_wide: hình dạng -----------------------------------------------------
+
+
+def test_to_wide_shape(wide, calendar, market):
+    keys = {"close_raw", "ref_raw", "open_raw", "high_raw", "low_raw", "volume", "value", "close_adj"}
+    assert set(wide) == keys
+    tickers = sorted(market["bars"]["ticker"].unique())
+    for key, df in wide.items():
+        assert df.index.equals(calendar), key
+        assert df.index.is_monotonic_increasing
+        assert list(df.columns) == tickers
+    # Ô không có dòng bars là NaN, không ffill
+    n_rows = len(market["bars"])
+    assert wide["close_raw"].notna().sum().sum() == n_rows
+    assert wide["volume"].notna().sum().sum() == n_rows
+    pd.testing.assert_frame_equal(wide["value"], wide["close_raw"] * wide["volume"])
+    row = market["bars"].iloc[100]
+    assert wide["close_raw"].loc[row["date"], row["ticker"]] == row["close"]
+    assert wide["ref_raw"].loc[row["date"], row["ticker"]] == row["ref_price"]
+
+
+# --- A: cổ tức cổ phiếu SYNA ------------------------------------------------
+
+
+def test_A_stock_dividend_raw_vs_adjusted(wide, rets, scen, cfg):
+    ex, _ = scen("stock_dividend")
+    raw, ref = wide["close_raw"]["SYNA"], wide["ref_raw"]["SYNA"]
+    prev = raw[raw.index < ex].dropna().iloc[-1]
+    lim = cfg["price_limit"]["HOSE"]
+    # Giá thô: ref ngày GDKHQ ≈ close trước / 1,3 (≈ −23,08%), sai số 1 bước giá
+    assert abs(ref[ex] / prev - 1 / 1.3) <= tick_size(ref[ex], "HOSE", cfg) / prev
+    raw_ret = raw[ex] / prev - 1
+    assert ref[ex] * (1 - lim) / prev - 1 - 1e-12 <= raw_ret <= ref[ex] * (1 + lim) / prev - 1 + 1e-12
+    assert -0.29 < raw_ret < -0.17
+    # Giá điều chỉnh: lợi suất ngày GDKHQ nằm trong biên độ
+    assert -lim - 1e-12 <= rets.loc[ex, "SYNA"] <= lim + 1e-12
+
+
+def test_A_adjusted_equals_raw_after_last_event(wide, events):
+    raw, adj = wide["close_raw"], wide["close_adj"]
+    for ticker in raw.columns:
+        ev = events[events["ticker"] == ticker]
+        after = raw.index >= ev["ex_date"].max() if len(ev) else np.ones(len(raw), dtype=bool)
+        np.testing.assert_array_equal(adj.loc[after, ticker], raw.loc[after, ticker])
+    # Trước sự kiện, giá điều chỉnh thấp hơn giá thô (hệ số < 1)
+    first_ex = events.set_index("ticker").loc["SYNA", "ex_date"]
+    before = raw.index < first_ex
+    assert (adj.loc[before, "SYNA"] < raw.loc[before, "SYNA"]).all()
+
+
+def test_A_adjusted_returns_equal_raw_returns_except_ex_dates(wide, rets, events):
+    raw_rets = returns(wide["close_raw"])
+    is_ex = pd.DataFrame(False, index=rets.index, columns=rets.columns)
+    for row in events.itertuples():
+        is_ex.loc[row.ex_date, row.ticker] = True
+    ok = ~is_ex & raw_rets.notna()
+    np.testing.assert_allclose(rets[ok].stack(), raw_rets[ok].stack(), rtol=1e-12)
+    assert rets.isna().equals(raw_rets.isna())
+
+
+# --- B: cổ tức tiền mặt SYNB + bảng sự kiện ---------------------------------
+
+
+def test_B_cash_dividend_factor(events, wide, scen, cfg):
+    ex, _ = scen("cash_dividend")
+    raw = wide["close_raw"]["SYNB"]
+    prev = raw[raw.index < ex].dropna().iloc[-1]
+    row = events.set_index(["ex_date", "ticker"]).loc[(ex, "SYNB")]
+    assert row["prev_close"] == prev
+    expected = (prev - 2_000) / prev
+    assert abs(row["factor"] - expected) <= tick_size(prev, "HOSE", cfg) / prev
+    assert row["factor"] == row["ref_price"] / row["prev_close"]
+
+
+def test_B_events_match_corporate_actions(events, market):
+    assert list(events.columns) == ["ex_date", "ticker", "prev_close", "ref_price", "factor"]
+    found = set(zip(events["ex_date"], events["ticker"]))
+    ca = market["corporate_actions"]
+    assert found == set(zip(ca["ex_date"], ca["ticker"]))
+    assert events["ex_date"].is_monotonic_increasing
+
+
+def test_B_event_threshold_half_tick(market, cfg):
+    """Lệch ref so với close trước ≤ 0,5 bước giá không phải sự kiện; lệch 1 bước giá thì là sự kiện."""
+    b = market["bars"].copy()
+    syna = b.index[b["ticker"] == "SYNA"]
+    i_small, i_big = syna[10], syna[20]
+    b.loc[i_small, "ref_price"] += 0.4 * tick_size(b.loc[i_small, "ref_price"], "HOSE", cfg)
+    b.loc[i_big, "ref_price"] += tick_size(b.loc[i_big, "ref_price"], "HOSE", cfg)
+    ev = adjustment_factors(b, cfg)
+    dates = set(ev.loc[ev["ticker"] == "SYNA", "ex_date"])
+    assert b.loc[i_big, "date"] in dates
+    assert b.loc[i_small, "date"] not in dates
+
+
+# --- C: tạm ngừng SYNC ------------------------------------------------------
+
+
+def test_C_suspension_no_bar_and_nan_returns(fl, wide, rets, scen, calendar):
+    start, end = scen("suspension")
+    susp = calendar[(calendar >= start) & (calendar <= end)]
+    assert len(susp) == 20
+    no_bar = fl["no_bar"]["SYNC"]
+    assert list(no_bar.index[no_bar]) == list(susp)
+    assert fl["no_bar"].values.sum() == 20  # chỉ SYNC bị tạm ngừng
+    assert wide["close_adj"].loc[susp, "SYNC"].isna().all()
+    r = rets.loc[susp, "SYNC"]
+    assert r.isna().all() and not (r == 0).any()
+
+
+def test_C_resume_return_spans_suspension(wide, rets, scen, calendar):
+    start, end = scen("suspension")
+    adj = wide["close_adj"]["SYNC"]
+    before = adj[adj.index < start].dropna()
+    resume_day = calendar[calendar > end][0]
+    expected = adj[resume_day] / before.iloc[-1] - 1
+    assert rets.loc[resume_day, "SYNC"] == pytest.approx(expected, rel=1e-12)
+    # Tổng lợi suất log cả kỳ = log(close cuối / close đầu)
+    s = adj.dropna()
+    assert np.log1p(rets["SYNC"]).sum() == pytest.approx(np.log(s.iloc[-1] / s.iloc[0]), rel=1e-10)
+    assert rets["SYNC"].notna().sum() == len(s) - 1
+
+
+def test_returns_first_session_nan_and_validation(rets, wide):
+    first_valid = wide["close_adj"].apply(lambda s: s.first_valid_index())
+    for ticker, d in first_valid.items():
+        assert pd.isna(rets.loc[d, ticker])
+    with pytest.raises(ValueError):
+        returns(wide["close_adj"].iloc[::-1])
+
+
+# --- D: hủy niêm yết SYND ---------------------------------------------------
+
+
+def test_D_delisted_out_of_universe(vn100, fl, wide, market):
+    last_day = market["listings"].set_index("ticker").loc["SYND", "delist_date"]
+    after = vn100.index > last_day
+    assert after.any()
+    assert not vn100.loc[after, "SYND"].any()
+    assert vn100.loc[last_day, "SYND"]
+    # Sau hủy niêm yết không phải "tạm ngừng"
+    assert not fl["no_bar"].loc[after, "SYND"].any()
+    assert wide["close_adj"].loc[after, "SYND"].isna().all()
+
+
+# --- E, F: thay đổi rổ ------------------------------------------------------
+
+
+def test_E_index_add(vn100, scen):
+    add, _ = scen("index_add")
+    s = vn100["SYNE"]
+    assert not s[s.index < add].any()
+    assert s[s.index >= add].all()
+
+
+def test_F_index_remove(vn100, scen, market):
+    remove, _ = scen("index_remove")
+    end = market["index_membership"].set_index("ticker").loc["SYNF", "end_date"]
+    s = vn100["SYNF"]
+    assert s[s.index <= end].all()
+    assert not s[s.index >= remove].any()
+
+
+def test_universe_columns_and_bad_index(vn100, market, calendar):
+    assert list(vn100.columns) == [f"SYN{c}" for c in "ABCDEFGHIJK"]
+    assert vn100.dtypes.eq(bool).all()
+    assert vn100.index.equals(calendar)
+    with pytest.raises(DataValidationError):
+        universe(market["index_membership"], calendar, index="HNX30")
+    with pytest.raises(TypeError):
+        universe(market["index_membership"], calendar)  # index bắt buộc
+
+
+def test_universe_vn30(market, calendar, vn100):
+    d = calendar
+    extra = pd.DataFrame(
+        [("SYNA", "VN30", d[0], d[99]), ("SYNB", "VN30", d[50], pd.NaT)],
+        columns=["ticker", "index", "start_date", "end_date"],
+    )
+    extra["end_date"] = pd.to_datetime(extra["end_date"])
+    m = pd.concat([market["index_membership"], extra], ignore_index=True)
+    vn30 = universe(m, calendar, index="VN30")
+    assert list(vn30.columns) == ["SYNA", "SYNB"]
+    assert vn30["SYNA"].iloc[:100].all() and not vn30["SYNA"].iloc[100:].any()
+    assert not vn30["SYNB"].iloc[:50].any() and vn30["SYNB"].iloc[50:].all()
+    # Thêm VN30 không làm đổi VN100
+    pd.testing.assert_frame_equal(universe(m, calendar, index="VN100"), vn100)
+
+
+# --- G: trần/sàn, kém thanh khoản ------------------------------------------
+
+
+def test_G_limit_down_streak_at_floor(fl, scen, calendar):
+    start, end = scen("limit_down_streak")
+    s = fl["at_floor"]["SYNG"]
+    window = (calendar >= start) & (calendar <= end)
+    assert window.sum() == 3 and s[window].all()
+    pos = np.flatnonzero(window)
+    assert not s.iloc[pos[0] - 1] and not s.iloc[pos[-1] + 1]
+
+
+def test_G_price_limits_match_independent_calc(market, cfg):
+    pairs = market["bars"][["ref_price", "exchange"]].drop_duplicates()
+    for ref, ex in pairs.itertuples(index=False):
+        expected = _limits(ref, ex, cfg)
+        assert price_limits(ref, ex, cfg) == expected
+        assert synthetic.price_limits(ref, ex, cfg) == expected
+
+
+def test_G_floor_ceiling_flags_match_rows(market, fl, cfg):
+    b = market["bars"]
+    lims = {k: _limits(k[0], k[1], cfg) for k in set(zip(b["ref_price"], b["exchange"]))}
+    floor = np.array([lims[k][0] for k in zip(b["ref_price"], b["exchange"])])
+    ceiling = np.array([lims[k][1] for k in zip(b["ref_price"], b["exchange"])])
+    got_floor = fl["at_floor"].stack().loc[list(zip(b["date"], b["ticker"]))].to_numpy()
+    got_ceiling = fl["at_ceiling"].stack().loc[list(zip(b["date"], b["ticker"]))].to_numpy()
+    np.testing.assert_array_equal(got_floor, b["close"].to_numpy() == floor)
+    np.testing.assert_array_equal(got_ceiling, b["close"].to_numpy() == ceiling)
+    # Ô không có dòng bars không bị đánh dấu
+    assert not (fl["at_floor"] | fl["at_ceiling"] | fl["no_trade"])[fl["no_bar"]].any().any()
+
+
+def test_G_illiquid_no_trade_share(fl, market):
+    n_bars = (market["bars"]["ticker"] == "SYNH").sum()
+    share = fl["no_trade"]["SYNH"].sum() / n_bars
+    assert 0.25 <= share <= 0.35
+    assert not fl["no_trade"].drop(columns="SYNH").values.any()
+
+
+def test_flags_shape_and_unknown_ticker(fl, market, calendar, cfg):
+    assert set(fl) == {"no_bar", "no_trade", "at_floor", "at_ceiling"}
+    tickers = sorted(market["listings"]["ticker"])
+    for key, df in fl.items():
+        assert df.index.equals(calendar) and list(df.columns) == tickers, key
+        assert df.dtypes.eq(bool).all(), key
+    listings = market["listings"][market["listings"]["ticker"] != "SYNA"]
+    with pytest.raises(DataValidationError, match="listings"):
+        flags(market["bars"], listings, cfg)
+
+
+# --- Sai số dấu phẩy động ---------------------------------------------------
+
+
+def test_float_noise_does_not_change_results(market, cfg, wide, fl, events):
+    noisy = _noisy_bars(market)
+    assert not noisy[PRICE_COLS].equals(market["bars"][PRICE_COLS])
+    pd.testing.assert_frame_equal(adjustment_factors(noisy, cfg), events)
+    noisy_wide = to_wide(noisy, cfg)
+    for key in wide:
+        pd.testing.assert_frame_equal(noisy_wide[key], wide[key], check_exact=True)
+    noisy_fl = flags(noisy, market["listings"], cfg)
+    for key in fl:
+        pd.testing.assert_frame_equal(noisy_fl[key], fl[key])
+
+
+# --- Phá dữ liệu tương lai --------------------------------------------------
+
+
+def _corrupt_after(market, cutoff):
+    """Làm hỏng bars sau cutoff: nhân giá 1,5, volume = 0, xóa một nửa số dòng."""
+    b = market["bars"].copy()
+    late = b["date"] > cutoff
+    for col in PRICE_COLS:
+        b.loc[late, col] = b.loc[late, col] * 1.5
+    b.loc[late, "volume"] = 0
+    drop = b.index[late][::2]
+    return b.drop(index=drop).reset_index(drop=True)
+
+
+def test_future_corruption_raw_tables_and_flags(market, cfg, wide, fl, calendar):
+    cutoff = calendar[300]
+    bad = _corrupt_after(market, cutoff)
+    past = calendar[calendar <= cutoff]
+    bad_wide = to_wide(bad, cfg)
+    for key in ("open_raw", "high_raw", "low_raw", "close_raw", "ref_raw", "volume", "value"):
+        pd.testing.assert_frame_equal(bad_wide[key].loc[past], wide[key].loc[past])
+    bad_fl = flags(bad, market["listings"], cfg)
+    for key in fl:
+        pd.testing.assert_frame_equal(bad_fl[key].loc[past], fl[key].loc[past])
+
+
+def test_future_corruption_universe(market, calendar, vn100):
+    cutoff = calendar[300]
+    m = market["index_membership"].copy()
+    late_start = m["start_date"] > cutoff
+    late_end = m["end_date"] > cutoff
+    m.loc[late_start, "start_date"] = calendar[600]
+    m.loc[late_end, "end_date"] = calendar[700]
+    past = calendar <= cutoff
+    pd.testing.assert_frame_equal(universe(m, calendar, index="VN100")[past], vn100[past])
+
+
+def test_future_corruption_returns(wide, rets, calendar):
+    cutoff = calendar[300]
+    adj = wide["close_adj"].copy()
+    late = adj.index > cutoff
+    rng = np.random.default_rng(0)
+    adj.loc[late] = rng.uniform(1_000, 100_000, size=adj.loc[late].shape)
+    past = calendar <= cutoff
+    pd.testing.assert_frame_equal(returns(adj)[past], rets[past])

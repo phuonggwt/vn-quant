@@ -24,6 +24,8 @@ Phiên bản 1 ưu tiên đúng và đơn giản: KHÔNG dùng ML, CPPI, Black-L
 - Vũ trụ theo thời điểm: data/universe.parquet (True/False, ngày × mã). Không dùng danh sách mã hiện tại cho quá khứ.
 - Không ffill/fillna giá hoặc lợi suất nếu chưa hỏi. Ngày tạm ngừng giữ NaN và đánh dấu.
 - Bảng dữ liệu dạng rộng: index là ngày giao dịch (DatetimeIndex, tăng dần), cột là mã.
+- Giá điều chỉnh chứa thông tin sự kiện tương lai: chỉ dùng để tính lợi suất. Mọi đặc trưng dựa trên MỨC giá (ngưỡng giá, bước giá, trần/sàn) phải dùng giá thô.
+- Lợi suất chỉ tính bằng data.returns(); không dùng pct_change trực tiếp trên bảng rộng ở bất kỳ module nào (ngày quay lại sau tạm ngừng phải gộp cả biến động thời gian ngừng).
 
 ## Chống look-ahead
 - Tín hiệu, tỷ trọng tính tại đóng cửa ngày t chỉ được giao dịch từ phiên t+1.
@@ -41,6 +43,7 @@ Phiên bản 1 ưu tiên đúng và đơn giản: KHÔNG dùng ML, CPPI, Black-L
 ## Quy trình làm việc
 - Lập kế hoạch và liệt kê giả định trước khi viết code; chờ duyệt với việc lớn.
 - Mỗi lần chỉ làm một module. Chỉ sửa các file được nêu tên.
+- Không ghi hay sửa file trong dự án bằng lệnh shell (cat >>, echo >, New-Item, Set-Content…); chỉ dùng công cụ sửa file (Edit/Write) để người duyệt xem được diff.
 - Mỗi hàm mới có test pytest. Chạy toàn bộ test trước khi báo xong.
 - Không tự tối ưu tham số để tăng Sharpe. Mọi lần chạy backtest ghi một dòng vào logs/experiments.csv, kể cả khi kết quả xấu.
 - Gặp lỗi: không bọc try/except để bỏ qua, không tắt cảnh báo; báo lại nguyên nhân.
