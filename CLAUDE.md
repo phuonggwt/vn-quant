@@ -46,3 +46,8 @@ Phiên bản 1 ưu tiên đúng và đơn giản: KHÔNG dùng ML, CPPI, Black-L
 - Gặp lỗi: không bọc try/except để bỏ qua, không tắt cảnh báo; báo lại nguyên nhân.
 - Kết thúc mỗi phiên: tóm tắt đã làm gì, còn gì chưa làm, giả định nào cần xác nhận.
 - Viết chú thích và báo cáo bằng tiếng Việt; tên biến, tên hàm bằng tiếng Anh.
+
+## Chia giai đoạn dữ liệu (chống overfitting)
+- Trong mẫu (thiết kế, chọn tham số): 2021-02-01 → 2024-12-31.
+- Ngoài mẫu (NIÊM PHONG): 2025-01-01 → hết dữ liệu. Không chạy, không vẽ, không in kết quả chiến lược trên giai đoạn này nếu chưa được yêu cầu rõ ràng bằng câu "chạy ngoài mẫu".
+- Chạy ngoài mẫu đúng một lần ở cuối dự án; ghi kết quả vào logs kể cả khi xấu.
