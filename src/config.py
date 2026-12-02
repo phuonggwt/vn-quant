@@ -9,7 +9,8 @@ import yaml
 DEFAULT_MARKET_CONFIG = Path(__file__).resolve().parents[1] / "config" / "market.yaml"
 
 # Bí danh tên sàn: nhiều nguồn dữ liệu dùng "HSX" thay cho "HOSE".
-_EXCHANGE_ALIASES = {"HOSE": "HOSE", "HSX": "HOSE", "HNX": "HNX", "UPCOM": "UPCOM"}
+# "OTHER": sàn cũ chưa rõ (HNX hoặc UPCoM) của mã chuyển sang HOSE; dùng tick_size_other như HNX/UPCoM.
+_EXCHANGE_ALIASES = {"HOSE": "HOSE", "HSX": "HOSE", "HNX": "HNX", "UPCOM": "UPCOM", "OTHER": "OTHER"}
 
 
 def load_market_config(path: Path | None = None) -> dict:
@@ -23,7 +24,7 @@ def tick_size(price: float, exchange: str, config: dict | None = None) -> int:
     """Trả bước giá (đồng) cho một mức giá trên một sàn, theo cấu hình.
 
     HOSE: chọn bậc đầu tiên có price < max_price (max_price = null nghĩa là không giới hạn trên).
-    HNX, UPCOM: dùng tick_size_other.
+    HNX, UPCOM, OTHER (sàn cũ chưa rõ của mã chuyển sàn): dùng tick_size_other.
     """
     if not isinstance(price, numbers.Real) or not math.isfinite(price) or price <= 0:
         raise ValueError(f"Giá không hợp lệ: {price!r}")

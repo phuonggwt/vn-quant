@@ -25,7 +25,8 @@ import pandas as pd
 
 from src.config import load_market_config, tick_size
 
-EXCHANGES = ("HOSE", "HNX", "UPCOM")
+# "OTHER": sàn cũ chưa rõ (HNX hoặc UPCoM) của mã chuyển sang HOSE; không có biên độ giá trong cấu hình.
+EXCHANGES = ("HOSE", "HNX", "UPCOM", "OTHER")
 ACTIONS = ("cash_dividend", "stock_dividend")
 INDEXES = ("VN100", "VN30")
 
@@ -61,6 +62,8 @@ INDEX_MEMBERSHIP_SCHEMA = {
 }
 
 _PRICE_COLUMNS = ("open", "high", "low", "close", "ref_price")
+# Cột giá được phép trống (NaN): ô bị cách ly khi nạp dữ liệu thật (xem src/loaders.py).
+_OPTIONAL_PRICE_COLUMNS = ("open", "high", "low")
 _MAX_ROWS_IN_MESSAGE = 5
 
 
@@ -144,9 +147,11 @@ def _check_unique(df: pd.DataFrame, keys: list, table: str) -> None:
         _fail(table, f"Trùng khóa {keys}.", df[dup])
 
 
-def _check_positive(df: pd.DataFrame, columns, table: str) -> None:
+def _check_positive(df: pd.DataFrame, columns, table: str, allow_nan: bool = False) -> None:
     for col in columns:
         bad = ~(df[col] > 0)
+        if allow_nan:
+            bad &= df[col].notna()
         if bad.any():
             _fail(table, f"Cột '{col}' phải > 0.", df[bad])
 
@@ -169,20 +174,41 @@ def _check_date_order(df: pd.DataFrame, start: str, end: str, table: str) -> Non
 
 
 def validate_bars(df: pd.DataFrame) -> None:
-    """Kiểm tra bảng bars (giá thô theo phiên). Sai thì raise DataValidationError."""
+    """Kiểm tra bảng bars (giá thô theo phiên). Sai thì raise DataValidationError.
+
+    open/high/low được phép NaN (ô bị cách ly vì dữ liệu nguồn sai); ô có giá trị thì phải > 0 và
+    nhất quán: low ≤ min(open, close), high ≥ max(open, close), chỉ xét các ô không NaN.
+    ref_price chỉ được NaN ở phiên đầu tiên của mã trên sàn của dòng đó (ngày đầu niêm yết hoặc ngày
+    đầu sau chuyển sàn, nguồn không có giá tham chiếu); NaN ở ngày khác là lỗi.
+    close, volume và các cột còn lại bắt buộc có giá trị.
+    """
     table = "bars"
     _check_frame(df, table)
     _check_columns(df, BARS_SCHEMA, table)
     _check_dtypes(df, BARS_SCHEMA, table)
-    _check_no_missing(df, BARS_SCHEMA, table)
+    optional = (*_OPTIONAL_PRICE_COLUMNS, "ref_price")
+    _check_no_missing(df, [c for c in BARS_SCHEMA if c not in optional], table)
     _check_unique(df, ["date", "ticker"], table)
     _check_allowed(df, "exchange", EXCHANGES, table)
-    _check_positive(df, _PRICE_COLUMNS, table)
+    _check_positive(df, ["close"], table)
+    _check_positive(df, optional, table, allow_nan=True)
+
+    nan_ref = df["ref_price"].isna()
+    if nan_ref.any():
+        first_on_exchange = ~df.sort_values("date").duplicated(["ticker", "exchange"])
+        bad_ref = nan_ref & ~first_on_exchange.reindex(df.index)
+        if bad_ref.any():
+            _fail(
+                table,
+                "Cột 'ref_price' chỉ được trống ở phiên đầu tiên của mã trên sàn đó.",
+                df[bad_ref],
+            )
 
     bad_volume = df["volume"] < 0
     if bad_volume.any():
         _fail(table, "Cột 'volume' phải >= 0.", df[bad_volume])
 
+    # min/max bỏ qua NaN; so sánh với NaN cho False nên ô trống không bị coi là vi phạm.
     body_low = df[["open", "close"]].min(axis=1)
     body_high = df[["open", "close"]].max(axis=1)
     bad_low = df["low"] > body_low
@@ -328,6 +354,7 @@ def adjustment_factors(bars: pd.DataFrame, cfg: dict | None = None) -> pd.DataFr
 
     Sự kiện: |ref_price − close phiên trước (dòng trước của cùng mã)| > 0,5 × bước giá của close
     phiên trước. Hệ số = ref_price / close phiên trước. Không cần bảng corporate_actions.
+    Ngày ref_price trống (phiên đầu trên sàn mới) không xét là sự kiện. Bước giá theo sàn của dòng.
 
     Trả DataFrame cột ex_date, ticker, prev_close, ref_price, factor; sắp theo (ex_date, ticker).
     Dùng để đối chiếu thủ công với nguồn dữ liệu thật.
@@ -335,7 +362,7 @@ def adjustment_factors(bars: pd.DataFrame, cfg: dict | None = None) -> pd.DataFr
     cfg = load_market_config() if cfg is None else cfg
     b = _prepare_bars(bars).sort_values(["ticker", "date"])
     prev_close = b.groupby("ticker")["close"].shift(1)
-    has_prev = prev_close.notna()
+    has_prev = prev_close.notna() & b["ref_price"].notna()
 
     tick = pd.Series(np.nan, index=b.index)
     tick[has_prev] = _map_pairs(
@@ -437,7 +464,8 @@ def flags(bars: pd.DataFrame, listings: pd.DataFrame, cfg: dict) -> dict[str, pd
     - no_bar: đang niêm yết (list_date ≤ ngày ≤ delist_date) nhưng không có dòng bars: tạm ngừng.
     - no_trade: có dòng nhưng volume = 0.
     - at_floor / at_ceiling: close THÔ (đã làm tròn số nguyên đồng) bằng giá sàn / giá trần
-      tính từ ref_price thô theo biên độ từng sàn, làm tròn theo bước giá.
+      tính từ ref_price thô theo biên độ từng sàn, làm tròn theo bước giá. Dòng có ref_price trống
+      hoặc sàn không có biên độ trong cấu hình (OTHER) nhận False: không xác định được trần/sàn.
     Ô không có dòng bars nhận False cho no_trade, at_floor, at_ceiling (đây là cờ, không phải giá).
     """
     b = _prepare_bars(bars)
@@ -454,10 +482,17 @@ def flags(bars: pd.DataFrame, listings: pd.DataFrame, cfg: dict) -> dict[str, pd
         listed[:, tickers.get_loc(row.ticker)] = _inside(dates, row.list_date, row.delist_date)
     has_bar = _grid(b, np.ones(len(b), dtype=bool), dates, tickers, False)
 
-    limits = _map_pairs(b["ref_price"], b["exchange"], lambda p, ex: price_limits(p, ex, cfg))
-    floor = np.array([lim[0] for lim in limits])
-    ceiling = np.array([lim[1] for lim in limits])
-    close = b["close"].to_numpy()
+    has_limit = b["ref_price"].notna() & b["exchange"].isin(list(cfg["price_limit"]))
+    floor = np.full(len(b), np.nan)
+    ceiling = np.full(len(b), np.nan)
+    if has_limit.any():
+        limits = _map_pairs(
+            b.loc[has_limit, "ref_price"], b.loc[has_limit, "exchange"],
+            lambda p, ex: price_limits(p, ex, cfg),
+        )
+        floor[has_limit.to_numpy()] = [lim[0] for lim in limits]
+        ceiling[has_limit.to_numpy()] = [lim[1] for lim in limits]
+    close = b["close"].to_numpy()  # so sánh với NaN cho False
 
     return {
         "no_bar": pd.DataFrame(listed, index=dates, columns=tickers) & ~has_bar,
