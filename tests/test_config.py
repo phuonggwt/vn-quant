@@ -28,6 +28,7 @@ def test_fees_loaded(cfg):
         (15_000, "HSX", 50),
         (15_000, "UPCOM", 100),
         (15_000, "hose", 50),
+        (5_000, "OTHER", 100),
     ],
 )
 def test_tick_size(cfg, price, exchange, expected):

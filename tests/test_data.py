@@ -277,7 +277,10 @@ BAD_CASES = {
         ("duplicate_row", _duplicate_first_row),
         ("negative_price", _set("close", -1.0)),
         ("zero_ref_price", _set("ref_price", 0.0)),
-        ("nan_price", _set("open", np.nan)),
+        ("nan_close", _set("close", np.nan)),
+        ("zero_open", _set("open", 0.0)),
+        ("low_above_close_with_open_nan",
+         lambda df: _set("open", np.nan)(df).assign(low=df["close"] + 10)),
         ("negative_volume", _set("volume", -100)),
         ("high_below_close", lambda df: df.assign(high=df["low"] - 10)),
         ("bad_exchange", _set("exchange", "NYSE")),
@@ -345,6 +348,69 @@ def test_validators_do_not_modify_input(market, table):
     before = df.copy()
     assert VALIDATORS[table](df) is None
     pd.testing.assert_frame_equal(df, before)
+
+
+def test_validate_bars_allows_quarantined_ohl(market, cfg):
+    """open/high/low = NaN (ô bị cách ly) hợp lệ; close vẫn bắt buộc; to_wide giữ NaN ở ô đó."""
+    b = market["bars"].copy()
+    idx = b.index[[0, 5]]
+    b.loc[idx, ["open", "high", "low"]] = np.nan
+    validate_bars(b)
+    w = to_wide(b, cfg)
+    for i in idx:
+        d, t = b.loc[i, "date"], b.loc[i, "ticker"]
+        assert np.isnan(w["open_raw"].loc[d, t]) and np.isnan(w["low_raw"].loc[d, t])
+        assert w["close_raw"].loc[d, t] == b.loc[i, "close"]
+
+
+def _transfer_bars(market):
+    """Mã SYNA: 5 phiên đầu ở sàn cũ (OTHER), phiên thứ 6 là phiên đầu trên HOSE, ref_price trống."""
+    b = market["bars"].copy()
+    rows = b.index[b["ticker"] == "SYNA"]
+    rows = b.loc[rows].sort_values("date").index
+    b.loc[rows[:5], "exchange"] = "OTHER"
+    b.loc[rows[5], "ref_price"] = np.nan
+    return b, rows
+
+
+def test_validate_bars_ref_nan_only_on_first_session_of_exchange(market):
+    b = market["bars"]
+    syna = b[b["ticker"] == "SYNA"].sort_values("date").index
+    # Niêm yết mới: phiên đầu tiên của mã, ref trống → hợp lệ.
+    validate_bars(_set_at(b, syna[0], "ref_price", np.nan))
+    # Ngày thường: ref trống → lỗi.
+    with pytest.raises(DataValidationError, match="ref_price"):
+        validate_bars(_set_at(b, syna[10], "ref_price", np.nan))
+    # Chuyển sàn: phiên đầu trên HOSE sau các phiên OTHER, ref trống → hợp lệ.
+    transfer, rows = _transfer_bars(market)
+    validate_bars(transfer)
+    # Ref trống ở phiên OTHER thứ hai → lỗi.
+    with pytest.raises(DataValidationError, match="ref_price"):
+        validate_bars(_set_at(transfer, rows[1], "ref_price", np.nan))
+
+
+def _set_at(df, idx, col, value):
+    df = df.copy()
+    df.loc[idx, col] = value
+    return df
+
+
+def test_transfer_flags_and_events(market, cfg):
+    transfer, rows = _transfer_bars(market)
+    fl = flags(transfer, market["listings"], cfg)
+    dates = transfer.loc[rows[:6], "date"]
+    assert not fl["at_floor"].loc[dates, "SYNA"].any()
+    assert not fl["at_ceiling"].loc[dates, "SYNA"].any()
+    # Mã khác không bị ảnh hưởng.
+    base = flags(market["bars"], market["listings"], cfg)
+    others = [c for c in base["at_floor"].columns if c != "SYNA"]
+    pd.testing.assert_frame_equal(fl["at_floor"][others], base["at_floor"][others])
+    # Ngày ref trống không là sự kiện; vẫn có lợi suất liên tục qua ngày chuyển sàn.
+    ev = adjustment_factors(transfer, cfg)
+    assert not ((ev["ticker"] == "SYNA") & (ev["ex_date"] == transfer.loc[rows[5], "date"])).any()
+    w = to_wide(transfer, cfg)
+    r = returns(w["close_adj"])
+    assert np.isfinite(r.loc[transfer.loc[rows[5], "date"], "SYNA"])
 
 
 def test_error_message_names_table_and_column(market):
