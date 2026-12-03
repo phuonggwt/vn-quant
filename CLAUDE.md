@@ -9,7 +9,7 @@ Phiên bản 1 ưu tiên đúng và đơn giản: KHÔNG dùng ML, CPPI, Black-L
 ## Môi trường
 - Windows, PowerShell, conda env `finance`. Đường dẫn dùng pathlib, không viết cứng dấu "\".
 - Thư viện: pandas, numpy, scipy, scikit-learn, matplotlib, pyarrow, pytest, pyyaml, vnstock.
-- Dữ liệu lưu dạng parquet trong data/ (không đưa lên Git).
+- Dữ liệu lưu dạng parquet trong data/processed/ (không đưa lên Git).
 
 ## Cấu trúc
 - src/data.py (tầng 1) · src/signals.py (2) · src/risk_model.py (3) · src/portfolio.py (4)
@@ -18,10 +18,11 @@ Phiên bản 1 ưu tiên đúng và đơn giản: KHÔNG dùng ML, CPPI, Black-L
 - logs/experiments.csv: nhật ký mọi lần chạy backtest
 
 ## Dữ liệu
-- Giá điều chỉnh: data/prices_adj.parquet (chỉ để tính lợi suất).
-- Giá thô, giá tham chiếu, khối lượng: data/prices_raw.parquet (lô, bước giá, trần/sàn, ADV).
+- Giá thô, giá tham chiếu (ref_price = ref_final), khối lượng, sàn: bảng bars (data/processed/bars.parquet, dạng dài) — dùng cho lô, bước giá, trần/sàn, ADV. Cột phụ (ref_price_cafef, ref_alt, ref_source, giá trị GD…): bars_extra.
+- Giá điều chỉnh: KHÔNG lưu sẵn; lấy close_adj = data.to_wide(bars)["close_adj"] (chỉ để tính lợi suất).
 - Không bao giờ dùng giá thô để tính lợi suất, không dùng giá điều chỉnh để kiểm tra trần/sàn.
-- Vũ trụ theo thời điểm: data/universe.parquet (True/False, ngày × mã). Không dùng danh sách mã hiện tại cho quá khứ.
+- Vũ trụ theo thời điểm: data.universe(index_membership, dates, "VN30") (True/False, ngày × mã), nguồn config/vn30_membership.csv. Không dùng danh sách mã hiện tại cho quá khứ.
+- Bảng khác trong data/processed/: listings, index_close (benchmark), index_long, bars_rejected / index_rejected (ô bị cách ly), exchange_history, missing_sessions, corporate_actions_manual, price_files / index_files. Tạo bằng scripts/build_processed.py từ data/raw/ + file ghi tay trong config/.
 - Không ffill/fillna giá hoặc lợi suất nếu chưa hỏi. Ngày tạm ngừng giữ NaN và đánh dấu.
 - Bảng dữ liệu dạng rộng: index là ngày giao dịch (DatetimeIndex, tăng dần), cột là mã.
 - Giá điều chỉnh chứa thông tin sự kiện tương lai: chỉ dùng để tính lợi suất. Mọi đặc trưng dựa trên MỨC giá (ngưỡng giá, bước giá, trần/sàn) phải dùng giá thô.
