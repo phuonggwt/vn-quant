@@ -7,6 +7,7 @@ import pytest
 from src.config import load_market_config
 from src.data import adjustment_factors
 from src.data_quality import (
+    KIND_AFTER_MISSING,
     KIND_AFTER_SUSPENSION,
     KIND_EVENT,
     KIND_FIRST_DAY,
@@ -14,6 +15,7 @@ from src.data_quality import (
     adj_return_mismatch,
     band_violations,
     bars_with_ref,
+    big_return_sessions,
     calendar_diff,
     events_per_ticker_year,
     index_big_moves,
@@ -115,6 +117,43 @@ def test_band_violations_and_kinds(cfg):
     row = out[(out["ticker"] == "AAA") & (out["date"] == D[2])].iloc[0]
     assert (row["floor"], row["ceiling"]) == (9960.0, 11400.0)
     assert row["pct_vs_ref"] == pytest.approx(11550 / 10700 - 1)
+
+
+def test_big_return_sessions(cfg):
+    from src.data import to_wide
+    from src.loaders import session_kind
+
+    bars = _bars([
+        (D[0], "AAA", 10000.0, 10000.0, "HOSE"),
+        (D[1], "AAA", 10740.0, 10000.0, "HOSE"),   # +7,4% < 7% + 1 bước (50/10.000 = 0,5%): không vượt
+        (D[2], "AAA", 11600.0, 10740.0, "HOSE"),   # +8,0% > 7% + 50/10.740: vượt
+        (D[0], "BBB", 20000.0, 20000.0, "HOSE"),
+        (D[1], "BBB", 13000.0, 13400.0, "HOSE"),   # ngày GDKHQ: close_adj đã điều chỉnh → không vượt
+        (D[0], "OTH", 10000.0, 10000.0, "OTHER"),
+        (D[1], "OTH", 13000.0, 10000.0, "OTHER"),  # sàn OTHER: bỏ qua
+    ])
+    first = pd.Series(False, index=bars.index)
+    kind = session_kind(bars, bars["ref_price"], first, cfg)
+    out = big_return_sessions(bars, to_wide(bars, cfg)["close_adj"], kind, cfg)
+    assert list(zip(out["ticker"], out["date"])) == [("AAA", D[2])]
+    row = out.iloc[0]
+    assert row["ret"] == pytest.approx(11600 / 10740 - 1)
+    assert row["threshold"] == pytest.approx(0.07 + 50 / 10740)
+    assert row["kind"] == KIND_NORMAL
+
+
+def test_band_violations_after_missing_session(cfg):
+    # Lịch có D[2], D[4]; ngày D[3] (05/01) thiếu dữ liệu toàn thị trường → phiên D[4] là sau ngày thiếu.
+    bars = _bars([
+        (D[2], "AAA", 10000.0, 10000.0, "HOSE"),
+        (D[4], "AAA", 11000.0, 10000.0, "HOSE"),   # vượt trần 10.700
+    ])
+    first = pd.Series(False, index=bars.index)
+    plain = band_violations(bars, bars["ref_price"], first, cfg)
+    assert list(plain["kind"]) == [KIND_NORMAL]  # không khai báo ngày thiếu: phiên bình thường
+    out = band_violations(bars, bars["ref_price"], first, cfg, missing_dates=[D[3]])
+    assert list(out["kind"]) == [KIND_AFTER_MISSING]
+    assert list(out["date"]) == [D[4]]
 
 
 def test_bars_with_ref_and_event_counts(cfg):

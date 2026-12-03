@@ -7,11 +7,24 @@ import pytest
 from src.config import load_market_config
 from src.data import BARS_SCHEMA, DataValidationError, validate_bars
 from src.data import returns
+from src.data import adjustment_factors
 from src.loaders import (
+    KIND_AFTER_MISSING,
+    KIND_AFTER_SUSPENSION,
+    KIND_EVENT,
+    KIND_FIRST_DAY,
+    KIND_NORMAL,
+    apply_manual_actions,
     assign_exchange,
     check_file_ranges,
+    load_corporate_actions,
     load_exchange_history,
     load_index_quarantine,
+    load_missing_sessions,
+    outside_band,
+    select_reference,
+    session_kind,
+    sessions_after_missing,
     compute_ref_alt,
     file_date_range,
     index_wide,
@@ -160,14 +173,28 @@ def test_prices_times_1000_rounded(loaded):
         assert (vals == np.round(vals)).all()
 
 
-def test_ref_price_is_close_minus_change(loaded):
-    bars = loaded["bars"]
-    assert _row(bars, "AAA", "2024-01-30")["ref_price"] == 9900.0      # 10,00 − 0,10
-    assert _row(bars, "BBB", "2024-01-30")["ref_price"] == 95000.0     # 95,8 − 0,80
-    assert _row(bars, "CCC", "2024-01-30")["ref_price"] == 20500.0     # 20,0 − (−0,50)
-    assert _row(bars, "BBB", "2024-02-02")["ref_price"] == 97000.0     # 96,8 − (−0,20), dấu "−"
-    # Ngày sự kiện của AAA: đúng nguồn, ref = close phiên trước (CafeF không phản ánh sự kiện).
-    assert _row(bars, "AAA", "2024-02-01")["ref_price"] == 10200.0
+def test_ref_price_cafef_is_close_minus_change(loaded):
+    extra = loaded["bars_extra"]
+    assert _row(extra, "AAA", "2024-01-30")["ref_price_cafef"] == 9900.0      # 10,00 − 0,10
+    assert _row(extra, "BBB", "2024-01-30")["ref_price_cafef"] == 95000.0     # 95,8 − 0,80
+    assert _row(extra, "CCC", "2024-01-30")["ref_price_cafef"] == 20500.0     # 20,0 − (−0,50)
+    assert _row(extra, "BBB", "2024-02-02")["ref_price_cafef"] == 97000.0     # 96,8 − (−0,20), dấu "−"
+    # Ngày sự kiện của AAA: đúng nguồn, ref = close phiên trước (cột "Thay đổi" không phản ánh sự kiện).
+    assert _row(extra, "AAA", "2024-02-01")["ref_price_cafef"] == 10200.0
+
+
+def test_bars_ref_price_is_ref_final(loaded):
+    bars, extra = loaded["bars"], loaded["bars_extra"]
+    # Ngày sự kiện của AAA: ref_final = ref_alt (10.200 × hệ số giá điều chỉnh 0,9), nguồn "alt".
+    assert _row(bars, "AAA", "2024-02-01")["ref_price"] == 9180.0
+    assert _row(extra, "AAA", "2024-02-01")["ref_source"] == "alt"
+    # Phiên đầu của mỗi mã trong dữ liệu: ref_alt trống → ref_price_cafef, nguồn "price".
+    first = _row(extra, "CCC", "2024-01-30")
+    assert np.isnan(first["ref_alt"]) and first["ref_source"] == "price"
+    assert _row(bars, "CCC", "2024-01-30")["ref_price"] == 20500.0
+    # Không phiên nào trong fixture này cần trọng tài: ngoài phiên đầu, mọi nguồn là "alt".
+    later = extra[extra["date"] > pd.Timestamp("2024-01-30")]
+    assert (later["ref_source"] == "alt").all()
 
 
 def test_volume_and_value_exclude_put_through(loaded):
@@ -546,3 +573,317 @@ def test_save_and_load_processed_roundtrip(tmp_path, loaded, index_files):
     for name, df in tables.items():
         pd.testing.assert_frame_equal(back[name], df, check_freq=False)
     validate_bars(back["bars"])
+
+
+# --- ngày thiếu dữ liệu toàn thị trường ------------------------------------------
+
+
+MISSING_HEADER = "date,reason,source\n"
+
+
+def test_load_missing_sessions(tmp_path):
+    p = tmp_path / "missing.csv"
+    p.write_text(MISSING_HEADER + "2026-01-30,thiếu giá,kiểm tra tay\n2025-02-03, sau Tết ,lịch HOSE\n",
+                 encoding="utf-8")
+    m = load_missing_sessions(p)
+    assert list(m["date"]) == [pd.Timestamp("2025-02-03"), pd.Timestamp("2026-01-30")]  # sắp tăng dần
+    assert m.loc[0, "reason"] == "sau Tết"
+
+
+@pytest.mark.parametrize("body, match", [
+    ("2025-02-03,a,b\n2025-02-03,c,d\n", "trùng"),       # trùng ngày
+    ("2025-02-03,a,\n", "trống"),                         # thiếu source
+    ("03/02/2025,a,b\n", None),                           # ngày sai định dạng
+])
+def test_load_missing_sessions_rejects_bad_rows(tmp_path, body, match):
+    p = tmp_path / "missing.csv"
+    p.write_text(MISSING_HEADER + body, encoding="utf-8")
+    with pytest.raises((DataValidationError, ValueError), match=match):
+        load_missing_sessions(p)
+
+
+def test_load_missing_sessions_rejects_wrong_columns(tmp_path):
+    p = tmp_path / "missing.csv"
+    p.write_text("date,reason\n2025-02-03,a\n", encoding="utf-8")
+    with pytest.raises(DataValidationError, match="cột"):
+        load_missing_sessions(p)
+
+
+def test_sessions_after_missing():
+    dates = pd.Series(pd.to_datetime(["2025-01-24", "2025-02-04", "2025-02-04", "2025-02-05"]))
+    flag = sessions_after_missing(dates, [pd.Timestamp("2025-02-03")])
+    assert list(flag) == [False, True, True, False]
+    # Ngày ghi là thiếu nhưng có dữ liệu → mâu thuẫn, báo lỗi.
+    with pytest.raises(DataValidationError, match="có dữ liệu"):
+        sessions_after_missing(dates, [pd.Timestamp("2025-02-04")])
+    # Ngày thiếu sau phiên cuối cùng: không có phiên nào bị đánh dấu.
+    assert not sessions_after_missing(dates, [pd.Timestamp("2025-03-01")]).any()
+
+
+# --- biên độ và chọn giá tham chiếu chuẩn ------------------------------------------
+
+
+def _bars_frame(rows):
+    """rows: (date, ticker, close, ref_price_cafef, exchange)."""
+    df = pd.DataFrame(rows, columns=["date", "ticker", "close", "ref_price", "exchange"])
+    df["date"] = pd.to_datetime(df["date"])
+    return df
+
+
+@pytest.mark.parametrize("close, outside", [
+    (10700.0, False),   # đúng trần (10.000 × 1,07)
+    (10750.0, False),   # trần + 1 bước giá (50đ): trong dung sai
+    (10800.0, True),    # trần + 2 bước giá
+    (9290.0, False),    # sàn 9.300 − 1 bước giá (10đ)
+    (9280.0, True),     # sàn − 2 bước giá
+])
+def test_outside_band_tolerance_one_tick(cfg, close, outside):
+    b = _bars_frame([("2024-01-02", "AAA", close, 10000.0, "HOSE")])
+    assert outside_band(b, b["ref_price"], cfg).iloc[0] == outside
+
+
+def test_outside_band_skips_nan_ref_and_other_exchange(cfg):
+    b = _bars_frame([
+        ("2024-01-02", "AAA", 20000.0, np.nan, "HOSE"),
+        ("2024-01-02", "BBB", 20000.0, 10000.0, "OTHER"),   # OTHER không có biên độ trong cấu hình
+    ])
+    assert not outside_band(b, b["ref_price"], cfg).any()
+
+
+# Lịch: 02, 03, 04, 08/01/2024; ngày 05/01 thiếu dữ liệu toàn thị trường.
+D0, D1, D2, D3 = "2024-01-02", "2024-01-03", "2024-01-04", "2024-01-08"
+MISSING_DAY = pd.Timestamp("2024-01-05")
+
+
+@pytest.fixture
+def ref_case():
+    """Mỗi mã một tình huống. Cột: date, ticker, close, ref_price_cafef, exchange; ref_alt và first_day riêng."""
+    rows, alt, first = [], [], []
+
+    def add(ticker, data, first_flags=None):
+        for i, (d, close, cafef, a, ex) in enumerate(data):
+            rows.append((d, ticker, close, cafef, ex))
+            alt.append(a)
+            first.append(bool(first_flags and first_flags[i]))
+
+    add("ALT", [(D0, 10000.0, 9990.0, np.nan, "HOSE"), (D1, 10200.0, 10000.0, 10000.0, "HOSE")])
+    # ref_alt = close trước 20.000 → sàn 18.600; close 18.000 vượt. ref_cafef 19.000 → sàn 17.670: hợp lệ.
+    add("SW", [(D0, 20000.0, 20000.0, np.nan, "HOSE"), (D1, 18000.0, 19000.0, 20000.0, "HOSE")])
+    # Cả hai cùng làm close vượt biên độ → giữ ref_alt.
+    add("BOTH", [(D0, 20000.0, 20000.0, np.nan, "HOSE"), (D1, 30000.0, 21000.0, 20000.0, "HOSE")])
+    # Ngày sự kiện theo ref_alt (15.000 ≠ close trước 20.000) cũng áp dụng trọng tài: close 13.000 vượt sàn
+    # 13.950 theo ref_alt, nằm trong biên độ theo ref_cafef 13.000 → chọn ref_cafef (sự kiện giả / lệch ngày).
+    add("EVT", [(D0, 20000.0, 20000.0, np.nan, "HOSE"), (D1, 13000.0, 13000.0, 15000.0, "HOSE")])
+    # Ngày sự kiện theo ref_alt, close 12.000 vượt biên độ theo cả hai (sàn theo ref_cafef 12.090) → giữ ref_alt.
+    add("EVT2", [(D0, 20000.0, 20000.0, np.nan, "HOSE"), (D1, 12000.0, 13000.0, 15000.0, "HOSE")])
+    # Phiên đầu trên HOSE: không áp dụng trọng tài.
+    add("FIRST", [(D0, 20000.0, 20000.0, np.nan, "OTHER"), (D1, 18000.0, 19000.0, 20000.0, "HOSE")],
+        first_flags=[False, True])
+    # Sau tạm ngừng (D0 → D2, bỏ D1): không áp dụng trọng tài.
+    add("SUSP", [(D0, 20000.0, 20000.0, np.nan, "HOSE"), (D2, 18000.0, 19000.0, 20000.0, "HOSE")])
+    # Phiên OTHER: luôn giữ ref_alt.
+    add("OTH", [(D0, 20000.0, 20000.0, np.nan, "OTHER"), (D1, 18000.0, 19000.0, 20000.0, "OTHER")])
+    # Phiên D3 ngay sau ngày thiếu dữ liệu 05/01: không áp dụng trọng tài.
+    add("MISS", [(D2, 20000.0, 20000.0, np.nan, "HOSE"), (D3, 18000.0, 19000.0, 20000.0, "HOSE")])
+    # ref_price_cafef bị cách ly (NaN, phiên đầu trên HOSE) → ref_final NaN.
+    add("NONE", [(D0, 20000.0, 20000.0, np.nan, "OTHER"), (D1, 20500.0, np.nan, 20000.0, "HOSE")],
+        first_flags=[False, True])
+    bars = _bars_frame(rows)
+    return bars, pd.Series(alt, index=bars.index, dtype="float64"), pd.Series(first, index=bars.index)
+
+
+def _final_at(bars, final, source, ticker, date):
+    i = bars.index[(bars["ticker"] == ticker) & (bars["date"] == pd.Timestamp(date))]
+    assert len(i) == 1
+    return final[i[0]], source[i[0]]
+
+
+def test_select_reference_rules(ref_case, cfg):
+    bars, alt, first = ref_case
+    before = bars.copy()
+    final, source = select_reference(bars, alt, first, [MISSING_DAY], cfg)
+    pd.testing.assert_frame_equal(bars, before)  # không sửa đầu vào
+    expect = {
+        ("ALT", D1): (10000.0, "alt"),     # mặc định ref_alt
+        ("SW", D1): (19000.0, "price"),    # trọng tài chọn ref_price_cafef
+        ("BOTH", D1): (20000.0, "alt"),
+        ("EVT", D1): (13000.0, "price"),
+        ("EVT2", D1): (15000.0, "alt"),
+        ("FIRST", D1): (20000.0, "alt"),
+        ("SUSP", D2): (20000.0, "alt"),
+        ("OTH", D1): (20000.0, "alt"),
+        ("MISS", D3): (20000.0, "alt"),
+        ("ALT", D0): (9990.0, "price"),    # ref_alt trống (phiên đầu của mã) → ref_price_cafef
+    }
+    for (t, d), (value, src) in expect.items():
+        assert _final_at(bars, final, source, t, d) == (value, src), (t, d)
+    v, s = _final_at(bars, final, source, "NONE", D1)
+    assert np.isnan(v) and s == "none"
+
+
+def test_select_reference_without_missing_dates_arbitrates_after_gap(ref_case, cfg):
+    # Không khai báo ngày thiếu: phiên D3 của MISS là phiên bình thường → trọng tài chọn ref_price_cafef.
+    bars, alt, first = ref_case
+    final, source = select_reference(bars, alt, first, None, cfg)
+    assert _final_at(bars, final, source, "MISS", D3) == (19000.0, "price")
+
+
+def test_session_kind(ref_case, cfg):
+    bars, alt, first = ref_case
+    kind = session_kind(bars, alt, first, cfg, [MISSING_DAY])
+    k = {(t, d.strftime("%Y-%m-%d")): v for t, d, v in zip(bars["ticker"], bars["date"], kind)}
+    assert k[("ALT", D1)] == KIND_NORMAL
+    assert k[("EVT", D1)] == KIND_EVENT
+    assert k[("FIRST", D1)] == KIND_FIRST_DAY
+    assert k[("SUSP", D2)] == KIND_AFTER_SUSPENSION
+    assert k[("MISS", D3)] == KIND_AFTER_MISSING
+    assert k[("ALT", D0)] == KIND_NORMAL  # phiên đầu trong dữ liệu (không có phiên trước)
+
+
+# Một file tháng 1/2024: EVT có sự kiện mà "Giá điều chỉnh" CafeF bỏ sót (kiểu MWG 2021-08-30);
+# GAP tăng mạnh ngay sau ngày thiếu dữ liệu 05/01.
+ARB_ROWS = [
+    # Mã, Ngày, đóng cửa, điều chỉnh, thay đổi, KL khớp, GT khớp, KL TT, GT TT, mở, cao, thấp
+    ["EVT", "08/01/2024", 63.0, 63.0, "+1,00 (+1,61%)", 1000, 0.06, 0, 0.0, 63.0, 63.0, 63.0],
+    ["GAP", "08/01/2024", 56.0, 56.0, "+1,00 (+1,82%)", 1000, 0.06, 0, 0.0, 56.0, 56.0, 56.0],
+    ["EVT", "04/01/2024", 62.0, 62.0, "+2,00 (+3,33%)", 1000, 0.06, 0, 0.0, 62.0, 62.0, 62.0],
+    ["GAP", "04/01/2024", 50.0, 50.0, "0 (0,00%)", 1000, 0.05, 0, 0.0, 50.0, 50.0, 50.0],
+    ["EVT", "03/01/2024", 100.0, 100.0, "0 (0,00%)", 1000, 0.1, 0, 0.0, 100.0, 100.0, 100.0],
+    ["GAP", "03/01/2024", 50.0, 50.0, "0 (0,00%)", 1000, 0.05, 0, 0.0, 50.0, 50.0, 50.0],
+]
+
+
+@pytest.fixture
+def arb_file(tmp_path):
+    return [_write(tmp_path / JAN_NAME, ARB_ROWS, PRICE_HEADER)]
+
+
+def test_read_prices_arbitration_restores_missed_event(arb_file, cfg, tmp_path):
+    p = tmp_path / "missing.csv"
+    p.write_text(MISSING_HEADER + "2024-01-05,thiếu dữ liệu,test\n", encoding="utf-8")
+    res = read_cafef_prices(arb_file, cfg, missing_sessions=load_missing_sessions(p))
+    bars, extra = res["bars"], res["bars_extra"]
+    # EVT 04/01: ref_alt = 100.000 (CafeF không điều chỉnh) làm close 62.000 vượt sàn 93.000;
+    # ref_price_cafef = 60.000 cho biên độ [55.800, 64.200] → ref_final = 60.000.
+    e = _row(extra, "EVT", "2024-01-04")
+    assert (e["ref_alt"], e["ref_price_cafef"], e["ref_source"]) == (100000.0, 60000.0, "price")
+    assert _row(bars, "EVT", "2024-01-04")["ref_price"] == 60000.0
+    ev = adjustment_factors(bars, cfg)
+    evt = ev[ev["ticker"] == "EVT"]
+    assert list(evt["ex_date"]) == [pd.Timestamp("2024-01-04")]
+    assert evt["factor"].iloc[0] == pytest.approx(0.6)
+    # GAP 08/01: ngay sau ngày thiếu dữ liệu → không trọng tài, giữ ref_alt = 50.000, không có sự kiện.
+    g = _row(extra, "GAP", "2024-01-08")
+    assert (g["ref_alt"], g["ref_price_cafef"], g["ref_source"]) == (50000.0, 55000.0, "alt")
+    assert _row(bars, "GAP", "2024-01-08")["ref_price"] == 50000.0
+    assert (ev["ticker"] != "GAP").all()
+    validate_bars(bars)
+
+
+def test_read_prices_without_missing_sessions_arbitrates_gap_day(arb_file, cfg):
+    res = read_cafef_prices(arb_file, cfg)
+    g = _row(res["bars_extra"], "GAP", "2024-01-08")
+    assert g["ref_source"] == "price"
+    assert _row(res["bars"], "GAP", "2024-01-08")["ref_price"] == 55000.0
+
+
+# --- sự kiện quyền ghi tay -------------------------------------------------------
+
+
+CA_HEADER = "ticker,ex_date,cash_per_share,stock_ratio,ref,source\n"
+
+
+def _actions(tmp_path, body):
+    p = tmp_path / "ca.csv"
+    p.write_text(CA_HEADER + body, encoding="utf-8")
+    return load_corporate_actions(p)
+
+
+def test_load_corporate_actions(tmp_path):
+    a = _actions(tmp_path, "MIS,2024-01-04,1000,0.5,,VSD link\nREF,2024-01-03,,,25000,HOSE link\n"
+                           "STK,2024-01-05,,0.2,,link\n")
+    assert list(a["ticker"]) == ["REF", "MIS", "STK"]  # sắp theo ngày
+    mis = a[a["ticker"] == "MIS"].iloc[0]
+    assert (mis["cash_per_share"], mis["stock_ratio"]) == (1000.0, 0.5) and np.isnan(mis["ref"])
+    stk = a[a["ticker"] == "STK"].iloc[0]
+    assert (stk["cash_per_share"], stk["stock_ratio"]) == (0.0, 0.2)  # ô trống trong cặp = 0
+    ref = a[a["ticker"] == "REF"].iloc[0]
+    assert ref["ref"] == 25000.0 and np.isnan(ref["cash_per_share"])
+
+
+@pytest.mark.parametrize("body, match", [
+    ("MIS,2024-01-04,1000,0.5,60000,src\n", "HOẶC"),      # cả ref lẫn tỷ lệ
+    ("MIS,2024-01-04,,,,src\n", "HOẶC"),                  # không có gì
+    ("MIS,2024-01-04,0,0,,src\n", "bằng 0"),
+    ("MIS,2024-01-04,-500,,,src\n", "âm"),
+    ("MIS,2024-01-04,,,0,src\n", "> 0"),
+    ("MIS,2024-01-04,500,,,\n", "trống"),                 # thiếu nguồn
+    ("MIS,2024-01-04,500,,,a\nMIS,2024-01-04,,0.5,,b\n", "trùng"),
+])
+def test_load_corporate_actions_rejects_bad_rows(tmp_path, body, match):
+    with pytest.raises(DataValidationError, match=match):
+        _actions(tmp_path, body)
+
+
+# MIS: sự kiện ngày 04/01 mà cả "Thay đổi" lẫn "Giá điều chỉnh" CafeF đều bỏ sót (kiểu MWG 2021-08-30).
+MANUAL_ROWS = [
+    ["MIS", "05/01/2024", 63.0, 63.0, "+1,00 (+1,61%)", 1000, 0.06, 0, 0.0, 63.0, 63.0, 63.0],
+    ["MIS", "04/01/2024", 62.0, 62.0, f"{MINUS}38,00 ({MINUS}38,00%)", 1000, 0.06, 0, 0.0, 62.0, 62.0, 62.0],
+    ["MIS", "03/01/2024", 100.0, 100.0, "0 (0,00%)", 1000, 0.1, 0, 0.0, 100.0, 100.0, 100.0],
+]
+
+
+@pytest.fixture
+def manual_file(tmp_path):
+    d = tmp_path / "prices"
+    d.mkdir()
+    return [_write(d / JAN_NAME, MANUAL_ROWS, PRICE_HEADER)]
+
+
+def test_read_prices_applies_manual_action(manual_file, cfg, tmp_path):
+    without = read_cafef_prices(manual_file, cfg)
+    e = _row(without["bars_extra"], "MIS", "2024-01-04")
+    assert (e["ref_price_cafef"], e["ref_alt"]) == (100000.0, 100000.0)  # cả hai nguồn bỏ sót
+    assert len(adjustment_factors(without["bars"], cfg)) == 0
+
+    acts = _actions(tmp_path, "MIS,2024-01-04,1000,0.5,,test\n")
+    res = read_cafef_prices(manual_file, cfg, manual_actions=acts)
+    # (100.000 − 1.000) / 1,5 = 66.000 (đúng bước giá 100)
+    assert _row(res["bars"], "MIS", "2024-01-04")["ref_price"] == 66000.0
+    assert _row(res["bars_extra"], "MIS", "2024-01-04")["ref_source"] == "manual"
+    assert _row(res["bars"], "MIS", "2024-01-04")["close"] == 62000.0  # phiên không bị cách ly
+    ev = adjustment_factors(res["bars"], cfg)
+    assert list(ev["ex_date"]) == [pd.Timestamp("2024-01-04")]
+    assert ev["factor"].iloc[0] == pytest.approx(0.66)
+    validate_bars(res["bars"])
+
+
+def test_manual_action_rounds_to_tick_and_accepts_ref(manual_file, cfg, tmp_path):
+    # (100.000 − 500) / 1,5 = 66.333 → làm tròn bước giá 100 → 66.300
+    res = read_cafef_prices(manual_file, cfg, manual_actions=_actions(tmp_path, "MIS,2024-01-04,500,0.5,,t\n"))
+    assert _row(res["bars"], "MIS", "2024-01-04")["ref_price"] == 66300.0
+    res = read_cafef_prices(manual_file, cfg, manual_actions=_actions(tmp_path, "MIS,2024-01-04,,,64000,t\n"))
+    assert _row(res["bars"], "MIS", "2024-01-04")["ref_price"] == 64000.0
+
+
+@pytest.mark.parametrize("body, match", [
+    ("MIS,2024-01-08,1000,0.5,,t\n", "không có phiên"),    # không có phiên ngày đó
+    ("MIS,2024-01-03,1000,0.5,,t\n", "phiên đầu"),         # không có close trước
+])
+def test_manual_action_rejects_missing_session(manual_file, cfg, tmp_path, body, match):
+    with pytest.raises(DataValidationError, match=match):
+        read_cafef_prices(manual_file, cfg, manual_actions=_actions(tmp_path, body))
+
+
+def test_manual_action_rejects_when_cafef_has_event(arb_file, cfg, tmp_path):
+    # EVT 04/01: ref_price_cafef = 60.000 ≠ close trước → CafeF đã có sự kiện → dòng ghi tay mâu thuẫn.
+    with pytest.raises(DataValidationError, match="CafeF đã có sự kiện"):
+        read_cafef_prices(arb_file, cfg, manual_actions=_actions(tmp_path, "EVT,2024-01-04,1000,0.5,,t\n"))
+
+
+def test_apply_manual_actions_none_is_noop(ref_case, cfg):
+    bars, alt, first = ref_case
+    final, source = select_reference(bars, alt, first, None, cfg)
+    f2, s2 = apply_manual_actions(bars, alt, final, source, None, cfg)
+    pd.testing.assert_series_equal(f2, final)
+    pd.testing.assert_series_equal(s2, source)
