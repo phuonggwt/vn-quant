@@ -21,6 +21,7 @@ from src.data_quality import (  # noqa: E402
     adj_return_mismatch,
     band_violations,
     bars_with_ref,
+    big_return_sessions,
     calendar_diff,
     events_per_ticker_year,
     index_big_moves,
@@ -31,7 +32,17 @@ from src.data_quality import (  # noqa: E402
     top_events,
     vn30_exchange_conflicts,
 )
-from src.loaders import PENDING_SOURCE, PROCESSED_DIR, REASON_REF, load_processed  # noqa: E402
+from src.loaders import (  # noqa: E402
+    KIND_EVENT,
+    KIND_NORMAL,
+    PENDING_SOURCE,
+    PROCESSED_DIR,
+    REASON_REF,
+    REF_SOURCE_MANUAL,
+    REF_SOURCE_PRICE,
+    load_processed,
+    session_kind,
+)
 
 REPORT_DIR = ROOT / "reports"
 DETAIL_DIR = REPORT_DIR / "data_quality"
@@ -43,9 +54,29 @@ INDEX_BIG_MOVE = 0.07
 NOISE_QUARTERS = list(pd.period_range("2021Q4", "2023Q3", freq="Q")) + list(
     pd.period_range("2026Q1", "2026Q4", freq="Q"))
 TABLES = [
-    "exchange_history", "bars", "bars_extra", "bars_rejected", "price_files", "listings", "index_long",
-    "index_rejected", "index_close", "index_files", "index_membership",
+    "exchange_history", "missing_sessions", "corporate_actions_manual", "bars", "bars_extra", "bars_rejected",
+    "price_files", "listings", "index_long", "index_rejected", "index_close", "index_files", "index_membership",
 ]
+# Nhóm mã khi tách số liệu: mã VN30 chờ tra ngày chuyển sàn / mã nghi chuyển sàn (heuristic) / còn lại.
+GROUP_PENDING = "7_VN30_CAN_TRA"
+GROUP_SUSPECT = "nghi_chuyen_san"
+GROUP_REST = "con_lai"
+# Ngày có từ bấy nhiêu mã được trọng tài chọn ref_price trở lên: đánh dấu "cụm" (nghi close cả ngày sai).
+CLUSTER_MIN_TICKERS = 5
+
+
+def ref_methods(t: dict) -> dict[str, pd.Series]:
+    """Ba cách tính giá tham chiếu: A = ref_price_cafef (close − thay đổi), B = ref_alt, F = ref_final."""
+    return {
+        "A_ref_price_cafef": t["bars_extra"]["ref_price_cafef"],
+        "B_ref_alt": t["bars_extra"]["ref_alt"],
+        "F_ref_final": t["bars"]["ref_price"],
+    }
+
+
+def ticker_group(tickers: pd.Series, pending: set, suspects: set) -> pd.Series:
+    return pd.Series(np.select([tickers.isin(pending), tickers.isin(suspects)], [GROUP_PENDING, GROUP_SUSPECT],
+                               default=GROUP_REST), index=tickers.index)
 
 
 # ---------------------------------------------------------------------------
@@ -143,7 +174,8 @@ def section_overview(r: Report, t: dict, vn30: list):
         + r.save_csv(delisted, "delisted"))
 
 
-def section_exchange(r: Report, t: dict, vn30: list):
+def section_exchange(r: Report, t: dict, vn30: list) -> set:
+    """Trả tập mã nghi chuyển sàn (chưa có trong exchange_history)."""
     bars, hist = t["bars"], t["exchange_history"]
     r.h("1b. Lịch sử sàn (config/exchange_history.csv) và mã nghi chuyển sàn")
     r.p("Sàn của mỗi phiên lấy từ file ghi tay có nguồn; phiên không thuộc giai đoạn nào là HOSE. "
@@ -164,8 +196,9 @@ def section_exchange(r: Report, t: dict, vn30: list):
     r.p("Dấu hiệu UPCoM: quý có ≥ 60% phiên ref ≠ close trước (bỏ các quý cột 'Thay đổi' nhiễu: "
         "2021Q4–2023Q3, 2026). Biên độ lớn: ≥ 3 phiên |biến động| > 7,5% khi ref = close trước "
         "(HOSE chỉ ±7%; có thể là báo động giả ở ngày GDKHQ 2020–2021). Chỉ xét phiên đang ghi HOSE. "
+        "Dùng ref của CafeF (close − thay đổi), không dùng ref_final. "
         "Mã đã có trong exchange_history (kể cả dòng chờ) không lặp lại ở đây.")
-    sus = suspect_transfers(bars, NOISE_QUARTERS)
+    sus = suspect_transfers(bars_with_ref(bars, t["bars_extra"]["ref_price_cafef"]), NOISE_QUARTERS)
     sus = sus[~sus["ticker"].isin(hist["ticker"])].copy()
     sus["vn30"] = sus["ticker"].isin(vn30)
     sus["trang_thai"] = "nghi chuyển sàn, chưa xác minh"
@@ -173,6 +206,7 @@ def section_exchange(r: Report, t: dict, vn30: list):
     r.p(f"{len(sus)} mã ({int(sus['vn30'].sum())} mã từng thuộc VN30).")
     r.table(sus)
     r.p(r.save_csv(sus, "suspect_transfers"))
+    return set(sus["ticker"])
 
 
 def section_calendar(r: Report, t: dict):
@@ -251,7 +285,7 @@ def section_ref(r: Report, t: dict, cfg):
     r.p(f"Số phiên bị tách ra (UPCOM/OTHER): {int((~keep).sum()):,}. Lưu ý: mã nghi chuyển sàn chưa có "
         "ngày trong exchange_history (mục 1b) vẫn đang tính là HOSE nên còn nằm trong mục này.")
     rows = []
-    for name, ref in [("ref_price (close − thay đổi)", bars["ref_price"]), ("ref_alt", extra["ref_alt"])]:
+    for name, ref in ref_methods(t).items():
         c = ref_consistency(bars[keep], ref[keep], cfg)
         c["year"] = c["date"].dt.year
         g = c.groupby("year").agg(
@@ -265,18 +299,22 @@ def section_ref(r: Report, t: dict, cfg):
     r.table(pd.concat(rows))
 
 
-def section_bands(r: Report, t: dict, cfg, vn30: list):
+def section_bands(r: Report, t: dict, cfg, vn30: list, groups):
     bars, extra = t["bars"], t["bars_extra"]
     r.h("6. Kiểm tra biên độ ±7% (dung sai 1 bước giá)")
     r.p("Chỉ xét sàn HOSE (bỏ phiên OTHER). Phân loại: phiên đầu trên HOSE (biên độ ngày đầu khác), "
-        "sau tạm ngừng, ngày GDKHQ (theo chính cách tính ref đó), bình thường. "
-        "Cách đáng tin hơn là cách có ít vi phạm 'bình thường' hơn.")
+        "sau tạm ngừng, sau ngày thiếu dữ liệu toàn thị trường (config/missing_sessions.csv), "
+        "ngày GDKHQ (theo chính cách tính ref đó), bình thường. A = ref_price_cafef, B = ref_alt, "
+        "F = ref_final (B, trọng tài biên độ chọn A ở phiên bình thường — mục 6b). Nhóm mã: "
+        f"{GROUP_PENDING} (VN30 chờ tra ngày chuyển sàn), {GROUP_SUSPECT} (mục 1b), {GROUP_REST}.")
     first = extra["is_first_hose_day"]
+    missing = t["missing_sessions"]["date"]
     out, summary = {}, []
-    for name, ref in [("ref_price", bars["ref_price"]), ("ref_alt", extra["ref_alt"])]:
-        v = band_violations(bars, ref, first, cfg)
+    for name, ref in ref_methods(t).items():
+        v = band_violations(bars, ref, first, cfg, missing_dates=missing)
         v["trong_mau"] = in_sample(v["date"])
         v["vn30"] = v["ticker"].isin(vn30)
+        v["nhom"] = groups(v["ticker"])
         out[name] = v
         s = v.groupby("kind").agg(so_phien=("date", "size"), trong_mau=("trong_mau", "sum"),
                                   ma_vn30=("vn30", "sum"))
@@ -284,50 +322,158 @@ def section_bands(r: Report, t: dict, cfg, vn30: list):
         summary.append(s.reset_index())
         r.save_csv(v, f"band_violations_{name}")
     r.table(pd.concat(summary))
+    r.p("Vi phạm 'bình thường' theo nhóm mã (trong mẫu / toàn bộ):")
+    rows = []
+    for name, v in out.items():
+        n = v[v["kind"] == KIND_NORMAL]
+        g = n.groupby("nhom").agg(trong_mau=("trong_mau", "sum"), toan_bo=("date", "size"))
+        rows.append(g.reindex([GROUP_PENDING, GROUP_SUSPECT, GROUP_REST], fill_value=0)
+                    .rename(columns=lambda c: f"{name}_{c}"))
+    r.table(pd.concat(rows, axis=1), index=True)
     for name, v in out.items():
         r.p(f"Vi phạm 'bình thường' theo {name}, mã từng thuộc VN30:")
-        r.table(v[(v["kind"] == "binh_thuong") & v["vn30"]], max_rows=25)
+        r.table(v[(v["kind"] == KIND_NORMAL) & v["vn30"]], max_rows=25)
         r.p(f"Chi tiết: `reports/data_quality/band_violations_{name}.csv`")
 
 
-def section_events(r: Report, t: dict, cfg, vn30: list):
+def section_ref_source(r: Report, t: dict, cfg, groups):
     bars, extra = t["bars"], t["bars_extra"]
-    r.h("7. Sự kiện điều chỉnh (adjustment_factors) — hai cách tính ref")
-    ev_a = adjustment_factors(bars, cfg)
-    bars_b = bars_with_ref(bars, extra["ref_alt"])
-    ev_b = adjustment_factors(bars_b, cfg)
-    r.p(f"Toàn thị trường: cách A (ref_price) {len(ev_a):,} sự kiện; cách B (ref_alt) {len(ev_b):,} sự kiện.")
-    cnt_a = events_per_ticker_year(ev_a, vn30)
-    cnt_b = events_per_ticker_year(ev_b, vn30)
-    r.p(f"Mã VN30, trung bình sự kiện/mã/năm: A = {cnt_a.to_numpy().mean():.1f}; "
-        f"B = {cnt_b.to_numpy().mean():.1f} (thực tế khoảng 1–3).")
-    both = cnt_a.add_prefix("A_").join(cnt_b.add_prefix("B_"))
+    r.h("6b. Phiên ref_final lấy từ ref_price_cafef (trọng tài biên độ)")
+    r.p("Quy tắc (src/loaders.select_reference): mặc định ref_final = ref_alt. Ở phiên HOSE bình thường "
+        "hoặc ngày sự kiện theo ref_alt (không phải phiên đầu trên HOSE, sau tạm ngừng, sau ngày thiếu dữ "
+        "liệu), nếu close vượt biên độ theo ref_alt (dung sai 1 bước giá) mà không vượt theo "
+        "ref_price_cafef → ref_final = ref_price_cafef. Ngày sự kiện theo ref_alt cũng xét vì 'Giá điều "
+        "chỉnh' CafeF có lúc đổi tỷ lệ không do sự kiện thật hoặc đặt sự kiện lệch ngày (ví dụ MWG "
+        "2025-07-24, PDN 2023-06-14). Không tính phiên đầu của mã (ref_alt trống). Cột kind_theo_ref_alt "
+        "cho biết phiên là ngày thường hay ngày sự kiện theo ref_alt.")
+    s = extra[(extra["ref_source"] == REF_SOURCE_PRICE) & extra["ref_alt"].notna()].copy()
+    b = bars.loc[s.index]
+    prev_close = bars.sort_values(["ticker", "date"]).groupby("ticker")["close"].shift(1).reindex(bars.index)
+    d = pd.DataFrame({
+        "date": s["date"], "ticker": s["ticker"], "prev_close": prev_close[s.index], "close": b["close"],
+        "ref_price_cafef": s["ref_price_cafef"], "ref_alt": s["ref_alt"], "ref_final": b["ref_price"],
+    })
+    d["ref_cafef_vs_close_truoc"] = d["ref_price_cafef"] / d["prev_close"] - 1
+    kind_alt = session_kind(bars, extra["ref_alt"], extra["is_first_hose_day"], cfg, t["missing_sessions"]["date"])
+    d["kind_theo_ref_alt"] = kind_alt[s.index]
+    d["nhom"] = groups(d["ticker"])
+    d["trong_mau"] = in_sample(d["date"])
+    d["so_ma_cung_ngay"] = d.groupby("date")["ticker"].transform("size")
+    d = d.sort_values(["date", "ticker"]).reset_index(drop=True)
+    r.p(f"{len(d)} phiên ({int(d['trong_mau'].sum())} trong mẫu). Theo nhóm mã:")
+    r.table(d.groupby("nhom").agg(trong_mau=("trong_mau", "sum"), toan_bo=("date", "size"),
+                                  so_ma=("ticker", "nunique")), index=True)
+    r.table(d[d["nhom"] == GROUP_REST], max_rows=40)
+    r.p(r.save_csv(d, "ref_source_price"))
+
+    r.h("Close nghi sai, CHƯA cách ly (chỉ liệt kê)", 3)
+    r.p(f"Ngày có ≥ {CLUSTER_MIN_TICKERS} mã được trọng tài chọn ref_price_cafef: nhiều mã cùng lúc có "
+        "close phiên trước không khớp giá tham chiếu → nghi close phiên trước của CafeF sai cả ngày. "
+        "ref_price_cafef > close trước không thể do sự kiện quyền (sự kiện làm giảm giá tham chiếu) → "
+        "nghi close trước sai. ref_price_cafef < close trước: sự kiện CafeF điều chỉnh bỏ sót hoặc close "
+        "trước sai — cần tra tay.")
+    by_day = d.groupby("date").agg(so_ma=("ticker", "size"),
+                                   ref_cao_hon_close_truoc=("ref_cafef_vs_close_truoc", lambda x: int((x > 0).sum())),
+                                   trong_mau=("trong_mau", "first"))
+    r.table(by_day[by_day["so_ma"] >= CLUSTER_MIN_TICKERS], index=True)
+    single = d[(d["so_ma_cung_ngay"] < CLUSTER_MIN_TICKERS) & (d["nhom"] == GROUP_REST)]
+    r.p(f"Phiên lẻ (ngày < {CLUSTER_MIN_TICKERS} mã) thuộc nhóm còn lại, xếp theo mức ref_cafef lệch close trước:")
+    r.table(single.reindex(single["ref_cafef_vs_close_truoc"].abs().sort_values(ascending=False).index),
+            max_rows=40)
+
+
+def section_manual(r: Report, t: dict):
+    bars, extra = t["bars"], t["bars_extra"]
+    r.h("6c. Sự kiện quyền ghi tay (config/corporate_actions_manual.csv)")
+    r.p("Chỉ dùng khi CẢ HAI nguồn CafeF bỏ sót sự kiện (ref_price_cafef và ref_alt đều bằng close trước); "
+        "loader báo lỗi nếu dòng ghi tay rơi vào phiên CafeF đã có sự kiện. Phiên không bị cách ly. "
+        "ref = (close trước − cổ tức tiền) / (1 + tỷ lệ cổ phiếu), làm tròn bước giá, hoặc ref ghi trực tiếp.")
+    used = extra[extra["ref_source"] == REF_SOURCE_MANUAL]
+    prev_close = bars.sort_values(["ticker", "date"]).groupby("ticker")["close"].shift(1).reindex(bars.index)
+    d = pd.DataFrame({
+        "ticker": used["ticker"], "ex_date": used["date"], "prev_close": prev_close[used.index],
+        "close": bars.loc[used.index, "close"], "ref_final": bars.loc[used.index, "ref_price"],
+    })
+    d["factor"] = d["ref_final"] / d["prev_close"]
+    d = d.merge(t["corporate_actions_manual"], on=["ticker", "ex_date"], how="left")
+    r.p(f"{len(d)} sự kiện ghi tay đã áp dụng (file có {len(t['corporate_actions_manual'])} dòng).")
+    r.table(d[["ticker", "ex_date", "prev_close", "close", "cash_per_share", "stock_ratio", "ref", "ref_final",
+               "factor", "source"]])
+
+
+def section_vn30_returns(r: Report, t: dict, cfg, vn30_at_date, groups):
+    bars, extra = t["bars"], t["bars_extra"]
+    r.h("9. Kiểm tra: lợi suất close_adj vượt biên độ + 1 bước giá")
+    kind = session_kind(bars, bars["ref_price"], extra["is_first_hose_day"], cfg, t["missing_sessions"]["date"])
+    big = big_return_sessions(bars, to_wide(bars, cfg)["close_adj"], kind, cfg)
+    big["trong_mau"] = in_sample(big["date"])
+    big["vn30_tai_ngay"] = vn30_at_date(big)
+    big["nhom"] = groups(big["ticker"])
+    one_day = big["kind"].isin([KIND_NORMAL, KIND_EVENT])  # lợi suất của đúng một phiên
+    r.p("close_adj theo ref_final (cách F). Ngưỡng = biên độ sàn + 1 bước giá của close trước. Phiên gộp nhiều "
+        "ngày (sau tạm ngừng, sau ngày thiếu dữ liệu toàn thị trường) và phiên đầu trên HOSE có thể vượt "
+        "biên độ hợp lệ nên tách riêng.")
+    r.save_csv(big, "big_returns_F")
+
+    err = big[one_day & big["vn30_tai_ngay"]]
+    r.h("Mã đang trong rổ VN30: phiên một ngày vượt ngưỡng (phải = 0)", 3)
+    if len(err):
+        r.p(f"**LỖI: {len(err)} phiên** — sự kiện quyền bị bỏ sót hoặc giá sai ở mã VN30. "
+            "Cần bổ sung config/corporate_actions_manual.csv (có nguồn) hoặc tra lại giá.")
+        r.table(err)
+    else:
+        r.p("**ĐẠT: 0 phiên.**")
+    multi = big[~one_day & big["vn30_tai_ngay"]]
+    r.p(f"Phiên gộp nhiều ngày / phiên đầu trên HOSE của mã VN30 vượt ngưỡng (không tính lỗi): {len(multi)}.")
+    r.table(multi, max_rows=40)
+
+    r.h("Giới hạn đã biết: mã ngoài VN30 (nhóm còn lại), phiên một ngày vượt ngưỡng", 3)
+    r.p("Cả hai nguồn CafeF đều không có sự kiện (giá tham chiếu = close trước) nhưng giá đổi quá biên độ: "
+        "sự kiện bỏ sót hoặc close sai. Chưa sửa, chỉ liệt kê. Nhóm mã chờ tra / nghi chuyển sàn không liệt kê "
+        "ở đây (phụ thuộc exchange_history).")
+    lim = big[one_day & ~big["vn30_tai_ngay"] & (big["nhom"] == GROUP_REST)]
+    r.p(f"{len(lim)} phiên ({int(lim['trong_mau'].sum())} trong mẫu).")
+    r.table(lim, max_rows=60)
+    return len(err)
+
+
+def section_events(r: Report, t: dict, cfg, vn30: list) -> dict[str, pd.DataFrame]:
+    bars = t["bars"]
+    r.h("7. Sự kiện điều chỉnh (adjustment_factors) — ba cách tính ref")
+    variants = {name: bars_with_ref(bars, ref) for name, ref in ref_methods(t).items()}
+    events = {name: adjustment_factors(b, cfg) for name, b in variants.items()}
+    r.p("Toàn thị trường: " + "; ".join(f"{name} {len(ev):,} sự kiện" for name, ev in events.items()) + ".")
+    counts = {name: events_per_ticker_year(ev, vn30) for name, ev in events.items()}
+    r.p("Mã VN30, trung bình sự kiện/mã/năm: "
+        + "; ".join(f"{name[0]} = {c.to_numpy().mean():.1f}" for name, c in counts.items())
+        + " (thực tế khoảng 1–3). F là cách đang dùng trong bars (adjustment_factors/close_adj).")
+    both = pd.concat([c.add_prefix(f"{name[0]}_") for name, c in counts.items()], axis=1)
     r.table(both, index=True)
     r.save_csv(both, "events_per_ticker_year_vn30", index=True)
 
-    r.h("15 sự kiện lớn nhất của mã VN30 theo cách A (ref_price)", 3)
-    top_a = top_events(ev_a, vn30, 15)
-    r.table(top_a)
-    r.h("5 sự kiện lớn nhất của mã VN30 theo cách B (ref_alt) — để đối chiếu tay với tin cổ tức", 3)
-    top_b = top_events(ev_b, vn30, 5)
-    top_b["thay_doi_gia_tham_chieu"] = (top_b["factor"] - 1).map(lambda x: f"{x:+.2%}")
-    r.table(top_b[["ex_date", "ticker", "prev_close", "ref_price", "factor", "thay_doi_gia_tham_chieu"]])
-    r.save_csv(ev_a[ev_a["ticker"].isin(vn30)], "events_A_vn30")
-    r.save_csv(ev_b[ev_b["ticker"].isin(vn30)], "events_B_vn30")
-    return bars_b
+    r.h("15 sự kiện lớn nhất của mã VN30 theo cách A (ref_price_cafef)", 3)
+    r.table(top_events(events["A_ref_price_cafef"], vn30, 15))
+    for name in ("B_ref_alt", "F_ref_final"):
+        r.h(f"5 sự kiện lớn nhất của mã VN30 theo cách {name} — để đối chiếu tay với tin cổ tức", 3)
+        top = top_events(events[name], vn30, 5)
+        top["thay_doi_gia_tham_chieu"] = (top["factor"] - 1).map(lambda x: f"{x:+.2%}")
+        r.table(top[["ex_date", "ticker", "prev_close", "ref_price", "factor", "thay_doi_gia_tham_chieu"]])
+    for name, ev in events.items():
+        r.save_csv(ev[ev["ticker"].isin(vn30)], f"events_{name[0]}_vn30")
+    return variants
 
 
-def section_crosscheck(r: Report, t: dict, cfg, vn30: list, bars_b: pd.DataFrame):
-    bars, extra = t["bars"], t["bars_extra"]
+def section_crosscheck(r: Report, t: dict, cfg, vn30: list, variants: dict[str, pd.DataFrame]):
+    extra = t["bars_extra"]
     r.h("8. Đối chiếu lợi suất: close_adj của mình so với 'Giá điều chỉnh' CafeF (mã VN30)")
     r.p(f"Liệt kê ngày |lợi suất của mình − lợi suất CafeF| > {MISMATCH_THRESHOLD:.1%}. "
         "Lợi suất tính bằng data.returns.")
     r.p("**Lưu ý:** cách B KHÔNG phải phép kiểm tra độc lập: ref_alt được suy từ chính 'Giá điều chỉnh' "
-        "của CafeF, nên khớp CafeF gần như theo cấu tạo. Phép đối chiếu này chỉ kiểm tra được cách A; "
-        "tính đúng của các sự kiện cách B phải đối chiếu tay với tin cổ tức (mục 7).")
+        "của CafeF, nên khớp CafeF gần như theo cấu tạo. Cách F chỉ lệch CafeF ở các phiên trọng tài "
+        "chọn ref_price_cafef (mục 6b). Tính đúng của sự kiện phải đối chiếu tay với tin cổ tức (mục 7).")
     cafef = extra.pivot(index="date", columns="ticker", values="close_adj_cafef").sort_index()
     per_t = []
-    for name, b in [("A_ref_price", bars), ("B_ref_alt", bars_b)]:
+    for name, b in variants.items():
         mine = to_wide(b, cfg)["close_adj"]
         mm = adj_return_mismatch(mine, cafef, vn30, MISMATCH_THRESHOLD)
         mm["trong_mau"] = in_sample(mm["date"])
@@ -347,6 +493,8 @@ def main() -> None:
     if not (bars["date"].equals(extra["date"]) and bars["ticker"].equals(extra["ticker"])):
         raise AssertionError("bars và bars_extra lệch thứ tự dòng")  # lỗi khi build, không phải lỗi dữ liệu
     DETAIL_DIR.mkdir(parents=True, exist_ok=True)
+    for old in DETAIL_DIR.glob("*.csv"):  # CSV là đầu ra của chính script này: tạo lại toàn bộ mỗi lần chạy
+        old.unlink()
     membership = t["index_membership"]
     vn30 = sorted(membership.loc[membership["index"] == "VN30", "ticker"].unique())
 
@@ -364,19 +512,30 @@ def main() -> None:
         "không có kết quả chiến lược. Giai đoạn trong mẫu: 2021-02-01 → 2024-12-31 (cột `trong_mau`). "
         "Không có số liệu nào bị sửa; ô sai đã được cách ly (NaN) và ghi lại.")
     section_overview(r, t, vn30)
-    section_exchange(r, t, vn30)
+    suspects = section_exchange(r, t, vn30)
+    hist = t["exchange_history"]
+    pending = set(hist.loc[hist["source"] == PENDING_SOURCE, "ticker"])
+
+    def groups(tickers: pd.Series) -> pd.Series:
+        return ticker_group(tickers, pending, suspects)
+
     section_calendar(r, t)
     section_membership(r, t)
     section_rejected(r, t, vn30_at_date)
     section_ref(r, t, cfg)
-    section_bands(r, t, cfg, vn30)
-    bars_b = section_events(r, t, cfg, vn30)
-    section_crosscheck(r, t, cfg, vn30, bars_b)
+    section_bands(r, t, cfg, vn30, groups)
+    section_ref_source(r, t, cfg, groups)
+    section_manual(r, t)
+    variants = section_events(r, t, cfg, vn30)
+    section_crosscheck(r, t, cfg, vn30, variants)
+    n_vn30_err = section_vn30_returns(r, t, cfg, vn30_at_date, groups)
 
     out = REPORT_DIR / "data_quality.md"
     out.write_text("\n".join(r.parts), encoding="utf-8")
     print(f"Đã ghi {out.relative_to(ROOT)} và {len(list(DETAIL_DIR.glob('*.csv')))} file CSV "
           f"trong {DETAIL_DIR.relative_to(ROOT)}")
+    print(f"Kiểm tra VN30 (lợi suất close_adj vượt biên độ + 1 bước giá): "
+          + ("ĐẠT, 0 phiên" if n_vn30_err == 0 else f"LỖI, {n_vn30_err} phiên — xem mục 9"))
 
 
 if __name__ == "__main__":

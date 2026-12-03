@@ -7,19 +7,18 @@ không tính hiệu quả chiến lược nào. Các hàm không sửa đầu v�
 import numpy as np
 import pandas as pd
 
-from src.config import tick_size
-from src.data import _map_pairs, price_limits, returns, universe
-from src.loaders import parse_vn_percent
-
-KIND_FIRST_DAY = "phien_dau_tren_HOSE"
-KIND_AFTER_SUSPENSION = "sau_tam_ngung"
-KIND_EVENT = "ngay_GDKHQ"
-KIND_NORMAL = "binh_thuong"
-
-
-def _ticks(prices: pd.Series, exchanges: pd.Series, cfg: dict) -> pd.Series:
-    """Bước giá của từng mức giá (tính trên các cặp (giá, sàn) duy nhất)."""
-    return _map_pairs(prices, exchanges, lambda p, ex: tick_size(float(p), ex, cfg)).astype("float64")
+from src.data import price_limits, returns, universe
+from src.loaders import (  # noqa: F401  (KIND_* xuất lại cho người dùng module này)
+    KIND_AFTER_MISSING,
+    KIND_AFTER_SUSPENSION,
+    KIND_EVENT,
+    KIND_FIRST_DAY,
+    KIND_NORMAL,
+    _ticks,
+    outside_band,
+    parse_vn_percent,
+    session_kind,
+)
 
 
 def _prev_by_ticker(bars: pd.DataFrame, col: str) -> pd.Series:
@@ -97,55 +96,35 @@ def ref_consistency(bars: pd.DataFrame, ref: pd.Series, cfg: dict) -> pd.DataFra
 
 
 def band_violations(
-    bars: pd.DataFrame, ref: pd.Series, first_day: pd.Series, cfg: dict, tol_ticks: int = 1
+    bars: pd.DataFrame,
+    ref: pd.Series,
+    first_day: pd.Series,
+    cfg: dict,
+    tol_ticks: int = 1,
+    missing_dates=None,
 ) -> pd.DataFrame:
     """Phiên có close nằm ngoài [sàn − tol bước giá, trần + tol bước giá] tính từ `ref`.
 
-    Trần/sàn theo data.price_limits (biên độ sàn từ cấu hình, làm tròn bước giá). Chỉ xét dòng có ref
-    và sàn có biên độ trong cấu hình (bỏ OTHER). Phân loại mỗi vi phạm:
-    - phien_dau_tren_HOSE: first_day True (biên độ thật ngày đầu khác ±7%);
-    - sau_tam_ngung: phiên trước của mã cách hơn 1 phiên trên lịch chung;
-    - ngay_GDKHQ: |ref − close trước| > 0,5 bước giá (ngày có sự kiện theo chính `ref`);
-    - binh_thuong: còn lại.
+    Vi phạm theo loaders.outside_band (bỏ dòng ref trống và sàn không có biên độ như OTHER); phân loại
+    theo loaders.session_kind — cùng quy tắc trọng tài dùng khi chọn ref_final:
+    phien_dau_tren_HOSE, sau_tam_ngung, sau_ngay_thieu_du_lieu (chỉ khi có `missing_dates`),
+    ngay_GDKHQ (theo chính `ref`), binh_thuong.
     Trả date, ticker, prev_close, ref, close, floor, ceiling, pct_vs_ref, kind.
     """
-    ok = ref.notna() & bars["exchange"].isin(list(cfg["price_limit"]))
-    b = bars[ok]
-    r = ref[ok]
-    limits = _map_pairs(r, b["exchange"], lambda p, ex: price_limits(float(p), ex, cfg))
-    floor = pd.Series([lim[0] for lim in limits], index=b.index, dtype="float64")
-    ceiling = pd.Series([lim[1] for lim in limits], index=b.index, dtype="float64")
-    t_up = _ticks(ceiling, b["exchange"], cfg)
-    t_down = _ticks(floor, b["exchange"], cfg)
-    bad = (b["close"] > ceiling + tol_ticks * t_up) | (b["close"] < floor - tol_ticks * t_down)
-
-    calendar = pd.DatetimeIndex(np.sort(bars["date"].unique()))
-    pos = pd.Series(calendar.get_indexer(bars["date"]), index=bars.index)
-    prev_pos = _prev_by_ticker(bars.assign(_pos=pos), "_pos")
-    prev_close = _prev_by_ticker(bars, "close")
-
-    v = b[bad]
+    bad = outside_band(bars, ref, cfg, tol_ticks)
+    v = bars[bad]
+    limits = [price_limits(float(p), ex, cfg) for p, ex in zip(ref[bad], v["exchange"])]
     out = pd.DataFrame({
         "date": v["date"],
         "ticker": v["ticker"],
-        "prev_close": prev_close[v.index],
-        "ref": r[v.index],
+        "prev_close": _prev_by_ticker(bars, "close")[bad],
+        "ref": ref[bad],
         "close": v["close"],
-        "floor": floor[v.index],
-        "ceiling": ceiling[v.index],
+        "floor": pd.Series([lim[0] for lim in limits], index=v.index, dtype="float64"),
+        "ceiling": pd.Series([lim[1] for lim in limits], index=v.index, dtype="float64"),
     })
     out["pct_vs_ref"] = out["close"] / out["ref"] - 1
-    gap = pos[v.index] - prev_pos[v.index]
-    has_prev = out["prev_close"].notna()
-    tick_prev = pd.Series(np.nan, index=out.index)
-    if has_prev.any():
-        tick_prev[has_prev] = _ticks(out.loc[has_prev, "prev_close"], v.loc[has_prev, "exchange"], cfg)
-    is_event = has_prev & ((out["ref"] - out["prev_close"]).abs() > 0.5 * tick_prev)
-    out["kind"] = np.select(
-        [first_day[v.index].astype(bool), has_prev & (gap > 1), is_event],
-        [KIND_FIRST_DAY, KIND_AFTER_SUSPENSION, KIND_EVENT],
-        default=KIND_NORMAL,
-    )
+    out["kind"] = session_kind(bars, ref, first_day, cfg, missing_dates)[bad]
     return out.sort_values(["date", "ticker"]).reset_index(drop=True)
 
 
@@ -155,10 +134,12 @@ def band_violations(
 
 
 def bars_with_ref(bars: pd.DataFrame, ref_alt: pd.Series) -> pd.DataFrame:
-    """Bản sao bars với ref_price thay bằng ref_alt, để chạy adjustment_factors / to_wide theo cách B.
+    """Bản sao bars với ref_price thay bằng một cách tính ref khác (ref_alt = cách B, ref_price_cafef =
+    cách A), để chạy adjustment_factors / to_wide theo cách đó.
 
-    Giữ ref_price gốc ở dòng ref_alt trống (phiên đầu của mã: không có phiên trước nên không ảnh hưởng
-    sự kiện) và giữ NaN ở phiên đầu trên HOSE (ref_price gốc trống). Không sửa bars đầu vào.
+    Giữ ref_price của bars ở dòng ref thay thế trống (phiên đầu của mã: không có phiên trước nên không
+    ảnh hưởng sự kiện) và giữ NaN ở dòng bars.ref_price trống (phiên đầu trên HOSE bị cách ly).
+    Không sửa bars đầu vào.
     """
     out = bars.copy()
     out["ref_price"] = np.where(
@@ -208,6 +189,29 @@ def adj_return_mismatch(
     long = long[long["diff"].abs() > threshold].reset_index()
     long.columns = ["date", "ticker", "ret_mine", "ret_ref", "diff"]
     return long.sort_values(["ticker", "date"]).reset_index(drop=True)
+
+
+def big_return_sessions(
+    bars: pd.DataFrame, close_adj: pd.DataFrame, kind: pd.Series, cfg: dict, tol_ticks: int = 1
+) -> pd.DataFrame:
+    """Phiên có |lợi suất close_adj| > biên độ của sàn + tol_ticks bước giá (theo close trước).
+
+    Lợi suất qua data.returns (so với phiên có giá liền trước của mã). Chỉ xét sàn có biên độ trong cấu hình
+    (bỏ OTHER). `kind`: phân loại phiên (loaders.session_kind), cùng index với bars, để phân biệt phiên gộp
+    nhiều ngày (sau tạm ngừng, sau ngày thiếu dữ liệu, phiên đầu trên HOSE) với phiên thường.
+    Trả date, ticker, exchange, prev_close, close, ref_price, ret, threshold, kind.
+    """
+    ret = returns(close_adj).stack().rename("ret").reset_index()
+    ret.columns = ["date", "ticker", "ret"]
+    b = bars[["date", "ticker", "exchange", "close", "ref_price"]].assign(
+        prev_close=_prev_by_ticker(bars, "close"), kind=kind)
+    b = b[b["exchange"].isin(list(cfg["price_limit"])) & b["prev_close"].notna()]
+    m = b.merge(ret, on=["date", "ticker"], how="inner")
+    limit = m["exchange"].map(cfg["price_limit"]).astype("float64")
+    m["threshold"] = limit + tol_ticks * _ticks(m["prev_close"], m["exchange"], cfg) / m["prev_close"]
+    out = m[m["ret"].abs() > m["threshold"]]
+    cols = ["date", "ticker", "exchange", "prev_close", "close", "ref_price", "ret", "threshold", "kind"]
+    return out[cols].sort_values(["date", "ticker"]).reset_index(drop=True)
 
 
 def index_big_moves(index_close: pd.DataFrame, threshold: float = 0.07) -> pd.DataFrame:

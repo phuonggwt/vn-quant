@@ -92,7 +92,7 @@ _(không có dòng nào)_
 
 ### Mã nghi chuyển sàn, chưa xác minh (heuristic, chỉ để liệt kê)
 
-Dấu hiệu UPCoM: quý có ≥ 60% phiên ref ≠ close trước (bỏ các quý cột 'Thay đổi' nhiễu: 2021Q4–2023Q3, 2026). Biên độ lớn: ≥ 3 phiên |biến động| > 7,5% khi ref = close trước (HOSE chỉ ±7%; có thể là báo động giả ở ngày GDKHQ 2020–2021). Chỉ xét phiên đang ghi HOSE. Mã đã có trong exchange_history (kể cả dòng chờ) không lặp lại ở đây.
+Dấu hiệu UPCoM: quý có ≥ 60% phiên ref ≠ close trước (bỏ các quý cột 'Thay đổi' nhiễu: 2021Q4–2023Q3, 2026). Biên độ lớn: ≥ 3 phiên |biến động| > 7,5% khi ref = close trước (HOSE chỉ ±7%; có thể là báo động giả ở ngày GDKHQ 2020–2021). Chỉ xét phiên đang ghi HOSE. Dùng ref của CafeF (close − thay đổi), không dùng ref_final. Mã đã có trong exchange_history (kể cả dòng chờ) không lặp lại ở đây.
 
 40 mã (0 mã từng thuộc VN30).
 
@@ -431,162 +431,332 @@ Số phiên bị tách ra (UPCOM/OTHER): 1,758. Lưu ý: mã nghi chuyển sàn 
 
 | year | cach | so_dong | ref_khac_close_truoc | lech_dung_1_buoc | lech_hon_1_buoc |
 |---|---|---|---|---|---|
-| 2020 | ref_price (close − thay đổi) | 99247 | 2521 | 158 | 2363 |
-| 2021 | ref_price (close − thay đổi) | 102376 | 4061 | 944 | 3117 |
-| 2022 | ref_price (close − thay đổi) | 101506 | 34107 | 22384 | 11723 |
-| 2023 | ref_price (close − thay đổi) | 99398 | 20979 | 11845 | 9134 |
-| 2024 | ref_price (close − thay đổi) | 99093 | 1436 | 123 | 1312 |
-| 2025 | ref_price (close − thay đổi) | 97458 | 1262 | 113 | 1149 |
-| 2026 | ref_price (close − thay đổi) | 89272 | 5437 | 920 | 1178 |
-| 2020 | ref_alt | 99247 | 367 | 0 | 367 |
-| 2021 | ref_alt | 102376 | 399 | 0 | 399 |
-| 2022 | ref_alt | 101506 | 399 | 0 | 399 |
-| 2023 | ref_alt | 99398 | 345 | 0 | 345 |
-| 2024 | ref_alt | 99093 | 378 | 0 | 378 |
-| 2025 | ref_alt | 97458 | 348 | 0 | 348 |
-| 2026 | ref_alt | 89272 | 374 | 2 | 372 |
+| 2020 | A_ref_price_cafef | 99247 | 2521 | 158 | 2363 |
+| 2021 | A_ref_price_cafef | 102376 | 4061 | 944 | 3117 |
+| 2022 | A_ref_price_cafef | 101506 | 34107 | 22384 | 11723 |
+| 2023 | A_ref_price_cafef | 99398 | 20979 | 11845 | 9134 |
+| 2024 | A_ref_price_cafef | 99093 | 1436 | 123 | 1312 |
+| 2025 | A_ref_price_cafef | 97458 | 1262 | 113 | 1149 |
+| 2026 | A_ref_price_cafef | 89272 | 5437 | 920 | 1178 |
+| 2020 | B_ref_alt | 99247 | 367 | 0 | 367 |
+| 2021 | B_ref_alt | 102376 | 399 | 0 | 399 |
+| 2022 | B_ref_alt | 101506 | 399 | 0 | 399 |
+| 2023 | B_ref_alt | 99398 | 345 | 0 | 345 |
+| 2024 | B_ref_alt | 99093 | 378 | 0 | 378 |
+| 2025 | B_ref_alt | 97458 | 348 | 0 | 348 |
+| 2026 | B_ref_alt | 89272 | 374 | 2 | 372 |
+| 2020 | F_ref_final | 99247 | 400 | 0 | 400 |
+| 2021 | F_ref_final | 102376 | 431 | 0 | 431 |
+| 2022 | F_ref_final | 101506 | 454 | 1 | 453 |
+| 2023 | F_ref_final | 99398 | 348 | 0 | 348 |
+| 2024 | F_ref_final | 99093 | 390 | 1 | 389 |
+| 2025 | F_ref_final | 97458 | 354 | 0 | 354 |
+| 2026 | F_ref_final | 89272 | 377 | 2 | 375 |
 
 
 ## 6. Kiểm tra biên độ ±7% (dung sai 1 bước giá)
 
-Chỉ xét sàn HOSE (bỏ phiên OTHER). Phân loại: phiên đầu trên HOSE (biên độ ngày đầu khác), sau tạm ngừng, ngày GDKHQ (theo chính cách tính ref đó), bình thường. Cách đáng tin hơn là cách có ít vi phạm 'bình thường' hơn.
+Chỉ xét sàn HOSE (bỏ phiên OTHER). Phân loại: phiên đầu trên HOSE (biên độ ngày đầu khác), sau tạm ngừng, sau ngày thiếu dữ liệu toàn thị trường (config/missing_sessions.csv), ngày GDKHQ (theo chính cách tính ref đó), bình thường. A = ref_price_cafef, B = ref_alt, F = ref_final (B, trọng tài biên độ chọn A ở phiên bình thường — mục 6b). Nhóm mã: 7_VN30_CAN_TRA (VN30 chờ tra ngày chuyển sàn), nghi_chuyen_san (mục 1b), con_lai.
 
 | kind | cach | so_phien | trong_mau | ma_vn30 |
 |---|---|---|---|---|
-| binh_thuong | ref_price | 734 | 333 | 89 |
-| ngay_GDKHQ | ref_price | 1705 | 1481 | 84 |
-| phien_dau_tren_HOSE | ref_price | 25 | 4 | 1 |
-| sau_tam_ngung | ref_price | 22 | 12 | 3 |
-| binh_thuong | ref_alt | 1018 | 491 | 107 |
-| ngay_GDKHQ | ref_alt | 21 | 13 | 3 |
-| sau_tam_ngung | ref_alt | 55 | 30 | 8 |
+| binh_thuong | A_ref_price_cafef | 734 | 333 | 89 |
+| ngay_GDKHQ | A_ref_price_cafef | 1705 | 1481 | 84 |
+| phien_dau_tren_HOSE | A_ref_price_cafef | 25 | 4 | 1 |
+| sau_tam_ngung | A_ref_price_cafef | 22 | 12 | 3 |
+| binh_thuong | B_ref_alt | 969 | 491 | 100 |
+| ngay_GDKHQ | B_ref_alt | 21 | 13 | 3 |
+| sau_ngay_thieu_du_lieu | B_ref_alt | 49 | 0 | 7 |
+| sau_tam_ngung | B_ref_alt | 55 | 30 | 8 |
+| binh_thuong | F_ref_final | 824 | 389 | 86 |
+| ngay_GDKHQ | F_ref_final | 10 | 7 | 0 |
+| phien_dau_tren_HOSE | F_ref_final | 25 | 4 | 1 |
+| sau_ngay_thieu_du_lieu | F_ref_final | 49 | 0 | 7 |
+| sau_tam_ngung | F_ref_final | 55 | 30 | 8 |
 
-Vi phạm 'bình thường' theo ref_price, mã từng thuộc VN30:
+Vi phạm 'bình thường' theo nhóm mã (trong mẫu / toàn bộ):
 
-| date | ticker | prev_close | ref | close | floor | ceiling | pct_vs_ref | kind | trong_mau | vn30 |
-|---|---|---|---|---|---|---|---|---|---|---|
-| 2020-01-10 | SHB | 6,500 | 6,500 | 7,100 | 6,050 | 6,950 | 0.09231 | binh_thuong | không | có |
-| 2020-02-05 | SHB | 6,800 | 6,800 | 7,400 | 6,330 | 7,270 | 0.08824 | binh_thuong | không | có |
-| 2020-02-12 | ACB | 23,700 | 23,700 | 25,600 | 22,050 | 25,350 | 0.08017 | binh_thuong | không | có |
-| 2020-02-26 | SHB | 7,300 | 7,300 | 8,000 | 6,790 | 7,810 | 0.09589 | binh_thuong | không | có |
-| 2020-02-27 | SHB | 8,000 | 8,000 | 8,800 | 7,440 | 8,560 | 0.1 | binh_thuong | không | có |
-| 2020-02-28 | SHB | 8,800 | 8,800 | 9,600 | 8,190 | 9,410 | 0.09091 | binh_thuong | không | có |
-| 2020-03-02 | SHB | 9,600 | 9,600 | 10,500 | 8,930 | 10,250 | 0.09375 | binh_thuong | không | có |
-| 2020-03-03 | SHB | 10,500 | 10,500 | 11,300 | 9,770 | 11,200 | 0.07619 | binh_thuong | không | có |
-| 2020-03-05 | SHB | 12,000 | 12,000 | 12,900 | 11,200 | 12,800 | 0.075 | binh_thuong | không | có |
-| 2020-03-09 | ACB | 25,300 | 25,300 | 23,300 | 23,550 | 27,050 | -0.07905 | binh_thuong | không | có |
-| 2020-03-09 | SHB | 12,400 | 12,400 | 11,200 | 11,550 | 13,250 | -0.09677 | binh_thuong | không | có |
-| 2020-03-10 | SHB | 11,200 | 11,200 | 10,100 | 10,450 | 11,950 | -0.09821 | binh_thuong | không | có |
-| 2020-03-11 | SHB | 10,100 | 10,100 | 11,100 | 9,400 | 10,800 | 0.09901 | binh_thuong | không | có |
-| 2020-03-23 | ACB | 21,400 | 21,400 | 19,300 | 19,950 | 22,850 | -0.09813 | binh_thuong | không | có |
-| 2020-03-23 | VIB | 14,700 | 14,700 | 13,100 | 13,700 | 15,700 | -0.1088 | binh_thuong | không | có |
-| 2020-03-30 | ACB | 19,700 | 19,700 | 18,200 | 18,350 | 21,050 | -0.07614 | binh_thuong | không | có |
-| 2020-03-30 | PLX | 39,500 | 39,500 | 35,800 | 36,750 | 42,250 | -0.09367 | binh_thuong | không | có |
-| 2020-04-01 | LPB | 5,600 | 5,600 | 6,100 | 5,210 | 5,990 | 0.08929 | binh_thuong | không | có |
-| 2020-04-06 | ACB | 19,100 | 19,100 | 20,600 | 17,800 | 20,400 | 0.07853 | binh_thuong | không | có |
-| 2020-04-06 | DGC | 19,900 | 19,900 | 21,400 | 18,550 | 21,250 | 0.07538 | binh_thuong | không | có |
-| 2020-04-06 | LPB | 6,000 | 6,000 | 6,500 | 5,580 | 6,420 | 0.08333 | binh_thuong | không | có |
-| 2020-04-06 | SHB | 13,300 | 13,300 | 14,600 | 12,400 | 14,200 | 0.09774 | binh_thuong | không | có |
-| 2020-04-09 | SSI | 14,350 | 14,350 | 13,200 | 13,350 | 15,350 | -0.08014 | binh_thuong | không | có |
-| 2020-04-15 | LPB | 6,500 | 6,500 | 7,100 | 6,050 | 6,950 | 0.09231 | binh_thuong | không | có |
-| 2020-04-16 | BCM | 19,100 | 19,100 | 21,500 | 17,800 | 20,400 | 0.1257 | binh_thuong | không | có |
+| nhom | A_ref_price_cafef_trong_mau | A_ref_price_cafef_toan_bo | B_ref_alt_trong_mau | B_ref_alt_toan_bo | F_ref_final_trong_mau | F_ref_final_toan_bo |
+|---|---|---|---|---|---|---|
+| 7_VN30_CAN_TRA | 22 | 63 | 24 | 95 | 21 | 86 |
+| nghi_chuyen_san | 204 | 455 | 407 | 791 | 354 | 710 |
+| con_lai | 107 | 216 | 60 | 83 | 14 | 28 |
+
+Vi phạm 'bình thường' theo A_ref_price_cafef, mã từng thuộc VN30:
+
+| date | ticker | prev_close | ref | close | floor | ceiling | pct_vs_ref | kind | trong_mau | vn30 | nhom |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2020-01-10 | SHB | 6,500 | 6,500 | 7,100 | 6,050 | 6,950 | 0.09231 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-02-05 | SHB | 6,800 | 6,800 | 7,400 | 6,330 | 7,270 | 0.08824 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-02-12 | ACB | 23,700 | 23,700 | 25,600 | 22,050 | 25,350 | 0.08017 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-02-26 | SHB | 7,300 | 7,300 | 8,000 | 6,790 | 7,810 | 0.09589 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-02-27 | SHB | 8,000 | 8,000 | 8,800 | 7,440 | 8,560 | 0.1 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-02-28 | SHB | 8,800 | 8,800 | 9,600 | 8,190 | 9,410 | 0.09091 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-02 | SHB | 9,600 | 9,600 | 10,500 | 8,930 | 10,250 | 0.09375 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-03 | SHB | 10,500 | 10,500 | 11,300 | 9,770 | 11,200 | 0.07619 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-05 | SHB | 12,000 | 12,000 | 12,900 | 11,200 | 12,800 | 0.075 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-09 | ACB | 25,300 | 25,300 | 23,300 | 23,550 | 27,050 | -0.07905 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-09 | SHB | 12,400 | 12,400 | 11,200 | 11,550 | 13,250 | -0.09677 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-10 | SHB | 11,200 | 11,200 | 10,100 | 10,450 | 11,950 | -0.09821 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-11 | SHB | 10,100 | 10,100 | 11,100 | 9,400 | 10,800 | 0.09901 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-23 | ACB | 21,400 | 21,400 | 19,300 | 19,950 | 22,850 | -0.09813 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-23 | VIB | 14,700 | 14,700 | 13,100 | 13,700 | 15,700 | -0.1088 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-30 | ACB | 19,700 | 19,700 | 18,200 | 18,350 | 21,050 | -0.07614 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-30 | PLX | 39,500 | 39,500 | 35,800 | 36,750 | 42,250 | -0.09367 | binh_thuong | không | có | con_lai |
+| 2020-04-01 | LPB | 5,600 | 5,600 | 6,100 | 5,210 | 5,990 | 0.08929 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-04-06 | ACB | 19,100 | 19,100 | 20,600 | 17,800 | 20,400 | 0.07853 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-04-06 | DGC | 19,900 | 19,900 | 21,400 | 18,550 | 21,250 | 0.07538 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-04-06 | LPB | 6,000 | 6,000 | 6,500 | 5,580 | 6,420 | 0.08333 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-04-06 | SHB | 13,300 | 13,300 | 14,600 | 12,400 | 14,200 | 0.09774 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-04-09 | SSI | 14,350 | 14,350 | 13,200 | 13,350 | 15,350 | -0.08014 | binh_thuong | không | có | con_lai |
+| 2020-04-15 | LPB | 6,500 | 6,500 | 7,100 | 6,050 | 6,950 | 0.09231 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-04-16 | BCM | 19,100 | 19,100 | 21,500 | 17,800 | 20,400 | 0.1257 | binh_thuong | không | có | 7_VN30_CAN_TRA |
 
 _… còn 64 dòng, xem file CSV._
 
-Chi tiết: `reports/data_quality/band_violations_ref_price.csv`
+Chi tiết: `reports/data_quality/band_violations_A_ref_price_cafef.csv`
 
-Vi phạm 'bình thường' theo ref_alt, mã từng thuộc VN30:
+Vi phạm 'bình thường' theo B_ref_alt, mã từng thuộc VN30:
 
-| date | ticker | prev_close | ref | close | floor | ceiling | pct_vs_ref | kind | trong_mau | vn30 |
-|---|---|---|---|---|---|---|---|---|---|---|
-| 2020-01-10 | SHB | 6,500 | 6,500 | 7,100 | 6,050 | 6,950 | 0.09231 | binh_thuong | không | có |
-| 2020-02-03 | BCM | 28,000 | 28,000 | 24,200 | 26,050 | 29,950 | -0.1357 | binh_thuong | không | có |
-| 2020-02-05 | BCM | 25,000 | 25,000 | 27,000 | 23,250 | 26,750 | 0.08 | binh_thuong | không | có |
-| 2020-02-05 | SHB | 6,800 | 6,800 | 7,400 | 6,330 | 7,270 | 0.08824 | binh_thuong | không | có |
-| 2020-02-12 | ACB | 23,700 | 23,700 | 25,600 | 22,050 | 25,350 | 0.08017 | binh_thuong | không | có |
-| 2020-02-26 | SHB | 7,300 | 7,300 | 8,000 | 6,790 | 7,810 | 0.09589 | binh_thuong | không | có |
-| 2020-02-27 | SHB | 8,000 | 8,000 | 8,800 | 7,440 | 8,560 | 0.1 | binh_thuong | không | có |
-| 2020-02-28 | SHB | 8,800 | 8,800 | 9,600 | 8,190 | 9,410 | 0.09091 | binh_thuong | không | có |
-| 2020-03-02 | LPB | 7,100 | 7,100 | 7,900 | 6,610 | 7,590 | 0.1127 | binh_thuong | không | có |
-| 2020-03-02 | SHB | 9,600 | 9,600 | 10,500 | 8,930 | 10,250 | 0.09375 | binh_thuong | không | có |
-| 2020-03-03 | LPB | 7,900 | 7,900 | 8,700 | 7,350 | 8,450 | 0.1013 | binh_thuong | không | có |
-| 2020-03-03 | SHB | 10,500 | 10,500 | 11,300 | 9,770 | 11,200 | 0.07619 | binh_thuong | không | có |
-| 2020-03-05 | SHB | 12,000 | 12,000 | 12,900 | 11,200 | 12,800 | 0.075 | binh_thuong | không | có |
-| 2020-03-09 | ACB | 25,300 | 25,300 | 23,300 | 23,550 | 27,050 | -0.07905 | binh_thuong | không | có |
-| 2020-03-09 | LPB | 8,500 | 8,500 | 7,200 | 7,910 | 9,090 | -0.1529 | binh_thuong | không | có |
-| 2020-03-09 | SHB | 12,400 | 12,400 | 11,200 | 11,550 | 13,250 | -0.09677 | binh_thuong | không | có |
-| 2020-03-09 | VIB | 18,200 | 18,200 | 16,100 | 16,950 | 19,450 | -0.1154 | binh_thuong | không | có |
-| 2020-03-10 | SHB | 11,200 | 11,200 | 10,100 | 10,450 | 11,950 | -0.09821 | binh_thuong | không | có |
-| 2020-03-11 | SHB | 10,100 | 10,100 | 11,100 | 9,400 | 10,800 | 0.09901 | binh_thuong | không | có |
-| 2020-03-23 | ACB | 21,400 | 21,400 | 19,300 | 19,950 | 22,850 | -0.09813 | binh_thuong | không | có |
-| 2020-03-23 | BCM | 18,600 | 18,600 | 17,000 | 17,300 | 19,900 | -0.08602 | binh_thuong | không | có |
-| 2020-03-23 | LPB | 6,800 | 6,800 | 5,900 | 6,330 | 7,270 | -0.1324 | binh_thuong | không | có |
-| 2020-03-23 | VIB | 14,700 | 14,700 | 13,100 | 13,700 | 15,700 | -0.1088 | binh_thuong | không | có |
-| 2020-03-24 | MCH | 54,000 | 54,000 | 60,000 | 50,300 | 57,700 | 0.1111 | binh_thuong | không | có |
-| 2020-03-25 | BCM | 16,100 | 16,100 | 17,900 | 15,000 | 17,200 | 0.1118 | binh_thuong | không | có |
+| date | ticker | prev_close | ref | close | floor | ceiling | pct_vs_ref | kind | trong_mau | vn30 | nhom |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2020-01-10 | SHB | 6,500 | 6,500 | 7,100 | 6,050 | 6,950 | 0.09231 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-02-03 | BCM | 28,000 | 28,000 | 24,200 | 26,050 | 29,950 | -0.1357 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-02-05 | BCM | 25,000 | 25,000 | 27,000 | 23,250 | 26,750 | 0.08 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-02-05 | SHB | 6,800 | 6,800 | 7,400 | 6,330 | 7,270 | 0.08824 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-02-12 | ACB | 23,700 | 23,700 | 25,600 | 22,050 | 25,350 | 0.08017 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-02-26 | SHB | 7,300 | 7,300 | 8,000 | 6,790 | 7,810 | 0.09589 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-02-27 | SHB | 8,000 | 8,000 | 8,800 | 7,440 | 8,560 | 0.1 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-02-28 | SHB | 8,800 | 8,800 | 9,600 | 8,190 | 9,410 | 0.09091 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-02 | LPB | 7,100 | 7,100 | 7,900 | 6,610 | 7,590 | 0.1127 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-02 | SHB | 9,600 | 9,600 | 10,500 | 8,930 | 10,250 | 0.09375 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-03 | LPB | 7,900 | 7,900 | 8,700 | 7,350 | 8,450 | 0.1013 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-03 | SHB | 10,500 | 10,500 | 11,300 | 9,770 | 11,200 | 0.07619 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-05 | SHB | 12,000 | 12,000 | 12,900 | 11,200 | 12,800 | 0.075 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-09 | ACB | 25,300 | 25,300 | 23,300 | 23,550 | 27,050 | -0.07905 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-09 | LPB | 8,500 | 8,500 | 7,200 | 7,910 | 9,090 | -0.1529 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-09 | SHB | 12,400 | 12,400 | 11,200 | 11,550 | 13,250 | -0.09677 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-09 | VIB | 18,200 | 18,200 | 16,100 | 16,950 | 19,450 | -0.1154 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-10 | SHB | 11,200 | 11,200 | 10,100 | 10,450 | 11,950 | -0.09821 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-11 | SHB | 10,100 | 10,100 | 11,100 | 9,400 | 10,800 | 0.09901 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-23 | ACB | 21,400 | 21,400 | 19,300 | 19,950 | 22,850 | -0.09813 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-23 | BCM | 18,600 | 18,600 | 17,000 | 17,300 | 19,900 | -0.08602 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-23 | LPB | 6,800 | 6,800 | 5,900 | 6,330 | 7,270 | -0.1324 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-23 | VIB | 14,700 | 14,700 | 13,100 | 13,700 | 15,700 | -0.1088 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-24 | MCH | 54,000 | 54,000 | 60,000 | 50,300 | 57,700 | 0.1111 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-25 | BCM | 16,100 | 16,100 | 17,900 | 15,000 | 17,200 | 0.1118 | binh_thuong | không | có | 7_VN30_CAN_TRA |
 
-_… còn 82 dòng, xem file CSV._
+_… còn 75 dòng, xem file CSV._
 
-Chi tiết: `reports/data_quality/band_violations_ref_alt.csv`
+Chi tiết: `reports/data_quality/band_violations_B_ref_alt.csv`
 
+Vi phạm 'bình thường' theo F_ref_final, mã từng thuộc VN30:
 
-## 7. Sự kiện điều chỉnh (adjustment_factors) — hai cách tính ref
+| date | ticker | prev_close | ref | close | floor | ceiling | pct_vs_ref | kind | trong_mau | vn30 | nhom |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2020-01-10 | SHB | 6,500 | 6,500 | 7,100 | 6,050 | 6,950 | 0.09231 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-02-03 | BCM | 28,000 | 28,000 | 24,200 | 26,050 | 29,950 | -0.1357 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-02-05 | SHB | 6,800 | 6,800 | 7,400 | 6,330 | 7,270 | 0.08824 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-02-12 | ACB | 23,700 | 23,700 | 25,600 | 22,050 | 25,350 | 0.08017 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-02-26 | SHB | 7,300 | 7,300 | 8,000 | 6,790 | 7,810 | 0.09589 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-02-27 | SHB | 8,000 | 8,000 | 8,800 | 7,440 | 8,560 | 0.1 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-02-28 | SHB | 8,800 | 8,800 | 9,600 | 8,190 | 9,410 | 0.09091 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-02 | LPB | 7,100 | 7,100 | 7,900 | 6,610 | 7,590 | 0.1127 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-02 | SHB | 9,600 | 9,600 | 10,500 | 8,930 | 10,250 | 0.09375 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-03 | LPB | 7,900 | 7,900 | 8,700 | 7,350 | 8,450 | 0.1013 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-03 | SHB | 10,500 | 10,500 | 11,300 | 9,770 | 11,200 | 0.07619 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-05 | SHB | 12,000 | 12,000 | 12,900 | 11,200 | 12,800 | 0.075 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-09 | ACB | 25,300 | 25,300 | 23,300 | 23,550 | 27,050 | -0.07905 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-09 | LPB | 8,500 | 8,500 | 7,200 | 7,910 | 9,090 | -0.1529 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-09 | SHB | 12,400 | 12,400 | 11,200 | 11,550 | 13,250 | -0.09677 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-09 | VIB | 18,200 | 18,200 | 16,100 | 16,950 | 19,450 | -0.1154 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-10 | SHB | 11,200 | 11,200 | 10,100 | 10,450 | 11,950 | -0.09821 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-11 | SHB | 10,100 | 10,100 | 11,100 | 9,400 | 10,800 | 0.09901 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-23 | ACB | 21,400 | 21,400 | 19,300 | 19,950 | 22,850 | -0.09813 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-23 | BCM | 18,600 | 18,600 | 17,000 | 17,300 | 19,900 | -0.08602 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-23 | LPB | 6,800 | 6,800 | 5,900 | 6,330 | 7,270 | -0.1324 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-23 | VIB | 14,700 | 14,700 | 13,100 | 13,700 | 15,700 | -0.1088 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-24 | MCH | 54,000 | 54,000 | 60,000 | 50,300 | 57,700 | 0.1111 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-25 | BCM | 16,100 | 16,100 | 17,900 | 15,000 | 17,200 | 0.1118 | binh_thuong | không | có | 7_VN30_CAN_TRA |
+| 2020-03-30 | ACB | 19,700 | 19,700 | 18,200 | 18,350 | 21,050 | -0.07614 | binh_thuong | không | có | 7_VN30_CAN_TRA |
 
-Toàn thị trường: cách A (ref_price) 67,578 sự kiện; cách B (ref_alt) 2,613 sự kiện.
+_… còn 61 dòng, xem file CSV._
 
-Mã VN30, trung bình sự kiện/mã/năm: A = 18.0; B = 1.0 (thực tế khoảng 1–3).
-
-| ticker | A_2020 | A_2021 | A_2022 | A_2023 | A_2024 | A_2025 | A_2026 | B_2020 | B_2021 | B_2022 | B_2023 | B_2024 | B_2025 | B_2026 |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| ACB | 2 | 4 | 93 | 49 | 2 | 2 | 2 | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
-| BCM | 129 | 4 | 3 | 0 | 2 | 1 | 2 | 1 | 2 | 1 | 1 | 1 | 0 | 1 |
-| BID | 0 | 2 | 66 | 40 | 2 | 2 | 5 | 1 | 1 | 0 | 1 | 1 | 1 | 2 |
-| BSR | 0 | 0 | 0 | 0 | 0 | 3 | 2 | 0 | 0 | 0 | 0 | 0 | 1 | 1 |
-| BVH | 0 | 4 | 9 | 31 | 2 | 2 | 2 | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
-| CTD | 0 | 2 | 22 | 25 | 2 | 3 | 2 | 1 | 1 | 0 | 1 | 1 | 2 | 1 |
-| CTG | 0 | 5 | 97 | 37 | 1 | 3 | 2 | 1 | 2 | 0 | 1 | 0 | 2 | 1 |
-| DGC | 1 | 2 | 3 | 1 | 2 | 2 | 10 | 2 | 2 | 2 | 1 | 1 | 1 | 1 |
-| EIB | 0 | 5 | 73 | 51 | 2 | 1 | 0 | 0 | 0 | 0 | 2 | 1 | 0 | 0 |
-| FPT | 1 | 1 | 4 | 2 | 3 | 4 | 4 | 2 | 2 | 2 | 2 | 2 | 3 | 3 |
-| GAS | 0 | 2 | 2 | 2 | 2 | 2 | 2 | 1 | 1 | 1 | 2 | 1 | 1 | 1 |
-| GVR | 32 | 5 | 89 | 45 | 2 | 2 | 2 | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
-| HDB | 2 | 4 | 81 | 60 | 3 | 2 | 2 | 2 | 1 | 1 | 2 | 2 | 1 | 1 |
-| HPG | 1 | 3 | 75 | 35 | 2 | 2 | 3 | 1 | 1 | 1 | 0 | 1 | 1 | 2 |
-| KDH | 0 | 1 | 53 | 48 | 2 | 2 | 2 | 1 | 1 | 1 | 1 | 1 | 1 | 0 |
-| LPB | 119 | 5 | 101 | 63 | 1 | 2 | 12 | 2 | 1 | 2 | 1 | 1 | 0 | 1 |
-| MBB | 0 | 5 | 82 | 55 | 1 | 3 | 3 | 1 | 1 | 1 | 2 | 1 | 2 | 2 |
-| MCH | 197 | 215 | 218 | 211 | 232 | 226 | 3 | 1 | 2 | 0 | 1 | 3 | 2 | 2 |
-| MSN | 0 | 2 | 4 | 0 | 1 | 0 | 1 | 1 | 2 | 2 | 0 | 0 | 0 | 0 |
-| MWG | 0 | 1 | 19 | 31 | 1 | 2 | 3 | 1 | 0 | 2 | 0 | 1 | 1 | 1 |
-| NVL | 1 | 3 | 21 | 61 | 0 | 1 | 6 | 0 | 3 | 0 | 0 | 0 | 0 | 2 |
-| PDR | 0 | 2 | 17 | 43 | 1 | 2 | 1 | 2 | 2 | 1 | 0 | 1 | 1 | 0 |
-| PLX | 0 | 1 | 48 | 47 | 2 | 2 | 2 | 2 | 1 | 1 | 1 | 1 | 1 | 1 |
-| PNJ | 0 | 2 | 6 | 2 | 3 | 3 | 3 | 2 | 2 | 4 | 3 | 2 | 2 | 2 |
-| POW | 0 | 7 | 105 | 58 | 1 | 2 | 1 | 1 | 1 | 0 | 0 | 0 | 1 | 0 |
-| REE | 0 | 0 | 5 | 1 | 2 | 3 | 9 | 1 | 0 | 2 | 2 | 2 | 2 | 2 |
-| ROS | 0 | 5 | 109 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| SAB | 0 | 1 | 4 | 2 | 3 | 2 | 18 | 2 | 1 | 3 | 3 | 3 | 1 | 2 |
-| SBT | 0 | 6 | 93 | 49 | 1 | 2 | 2 | 1 | 0 | 1 | 1 | 0 | 1 | 1 |
-| SHB | 1 | 3 | 98 | 54 | 1 | 4 | 1 | 1 | 2 | 1 | 1 | 1 | 3 | 1 |
-| SSB | 0 | 8 | 91 | 59 | 2 | 1 | 2 | 0 | 2 | 2 | 1 | 1 | 0 | 1 |
-| SSI | 0 | 4 | 88 | 47 | 2 | 3 | 2 | 2 | 2 | 1 | 1 | 1 | 2 | 1 |
-| STB | 0 | 3 | 105 | 45 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| TCB | 0 | 6 | 77 | 45 | 3 | 2 | 3 | 0 | 0 | 0 | 0 | 2 | 1 | 2 |
-| TCH | 1 | 6 | 127 | 90 | 0 | 2 | 2 | 2 | 1 | 3 | 1 | 0 | 2 | 1 |
-| TCX | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 0 | 0 | 3 |
-| TPB | 1 | 9 | 76 | 43 | 3 | 4 | 2 | 1 | 1 | 0 | 2 | 2 | 1 | 1 |
-| VCB | 0 | 2 | 2 | 1 | 1 | 4 | 3 | 1 | 1 | 0 | 1 | 0 | 2 | 1 |
-| VHM | 0 | 3 | 8 | 14 | 1 | 2 | 3 | 0 | 1 | 1 | 0 | 0 | 0 | 2 |
-| VIB | 143 | 3 | 83 | 52 | 3 | 4 | 3 | 1 | 1 | 1 | 3 | 3 | 2 | 2 |
-| VIC | 0 | 1 | 3 | 1 | 1 | 3 | 0 | 0 | 1 | 0 | 0 | 0 | 1 | 0 |
-| VJC | 0 | 1 | 2 | 0 | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 1 |
-| VNM | 0 | 0 | 5 | 2 | 4 | 4 | 3 | 2 | 3 | 3 | 2 | 3 | 2 | 2 |
-| VPB | 0 | 6 | 88 | 54 | 2 | 3 | 3 | 0 | 1 | 1 | 1 | 1 | 1 | 2 |
-| VPL | 0 | 0 | 0 | 0 | 0 | 2 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| VRE | 0 | 3 | 90 | 35 | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 1 |
+Chi tiết: `reports/data_quality/band_violations_F_ref_final.csv`
 
 
-### 15 sự kiện lớn nhất của mã VN30 theo cách A (ref_price)
+## 6b. Phiên ref_final lấy từ ref_price_cafef (trọng tài biên độ)
+
+Quy tắc (src/loaders.select_reference): mặc định ref_final = ref_alt. Ở phiên HOSE bình thường hoặc ngày sự kiện theo ref_alt (không phải phiên đầu trên HOSE, sau tạm ngừng, sau ngày thiếu dữ liệu), nếu close vượt biên độ theo ref_alt (dung sai 1 bước giá) mà không vượt theo ref_price_cafef → ref_final = ref_price_cafef. Ngày sự kiện theo ref_alt cũng xét vì 'Giá điều chỉnh' CafeF có lúc đổi tỷ lệ không do sự kiện thật hoặc đặt sự kiện lệch ngày (ví dụ MWG 2025-07-24, PDN 2023-06-14). Không tính phiên đầu của mã (ref_alt trống). Cột kind_theo_ref_alt cho biết phiên là ngày thường hay ngày sự kiện theo ref_alt.
+
+157 phiên (107 trong mẫu). Theo nhóm mã:
+
+| nhom | trong_mau | toan_bo | so_ma |
+|---|---|---|---|
+| 7_VN30_CAN_TRA | 3 | 11 | 5 |
+| con_lai | 49 | 62 | 57 |
+| nghi_chuyen_san | 55 | 84 | 19 |
+
+| date | ticker | prev_close | close | ref_price_cafef | ref_alt | ref_final | ref_cafef_vs_close_truoc | kind_theo_ref_alt | nhom | trong_mau | so_ma_cung_ngay |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2020-06-11 | VCA | 12,800 | 11,800 | 12,600 | 12,800 | 12,600 | -0.01562 | binh_thuong | con_lai | không | 2 |
+| 2021-01-29 | VCA | 11,400 | 12,700 | 11,900 | 11,400 | 11,900 | 0.04386 | binh_thuong | con_lai | không | 1 |
+| 2021-07-06 | CTG | 52,300 | 48,500 | 52,100 | 52,300 | 52,100 | -0.003824 | binh_thuong | con_lai | có | 3 |
+| 2021-07-06 | IJC | 31,100 | 28,500 | 30,600 | 31,100 | 30,600 | -0.01608 | binh_thuong | con_lai | có | 3 |
+| 2021-07-06 | SCR | 11,400 | 10,500 | 11,250 | 11,400 | 11,250 | -0.01316 | binh_thuong | con_lai | có | 3 |
+| 2021-07-07 | ASG | 38,200 | 31,700 | 31,800 | 26,500 | 31,800 | -0.1675 | ngay_GDKHQ | con_lai | có | 1 |
+| 2021-08-05 | DLG | 3,080 | 3,310 | 3,100 | 3,080 | 3,100 | 0.006494 | binh_thuong | con_lai | có | 2 |
+| 2021-08-05 | SVC | 63,900 | 74,900 | 71,000 | 63,900 | 71,000 | 0.1111 | binh_thuong | con_lai | có | 2 |
+| 2021-08-11 | CVT | 37,950 | 41,000 | 39,650 | 37,950 | 39,650 | 0.0448 | binh_thuong | con_lai | có | 4 |
+| 2021-08-11 | PGC | 18,300 | 19,650 | 18,400 | 18,300 | 18,400 | 0.005464 | binh_thuong | con_lai | có | 4 |
+| 2021-08-11 | SFI | 45,500 | 49,000 | 45,800 | 45,500 | 45,800 | 0.006593 | binh_thuong | con_lai | có | 4 |
+| 2021-08-11 | YEG | 18,800 | 17,400 | 18,700 | 18,800 | 18,700 | -0.005319 | binh_thuong | con_lai | có | 4 |
+| 2022-01-20 | ABS | 21,100 | 23,200 | 22,300 | 21,100 | 22,300 | 0.05687 | binh_thuong | con_lai | có | 24 |
+| 2022-01-20 | AGG | 53,500 | 58,900 | 55,300 | 53,500 | 55,300 | 0.03364 | binh_thuong | con_lai | có | 24 |
+| 2022-01-20 | BCG | 19,600 | 21,250 | 19,900 | 19,600 | 19,900 | 0.01531 | binh_thuong | con_lai | có | 24 |
+| 2022-01-20 | C47 | 20,500 | 22,500 | 21,400 | 20,500 | 21,400 | 0.0439 | binh_thuong | con_lai | có | 24 |
+| 2022-01-20 | CMX | 15,700 | 16,900 | 15,800 | 15,700 | 15,800 | 0.006369 | binh_thuong | con_lai | có | 24 |
+| 2022-01-20 | EVG | 12,650 | 13,950 | 13,200 | 12,650 | 13,200 | 0.04348 | binh_thuong | con_lai | có | 24 |
+| 2022-01-20 | FTS | 46,250 | 50,100 | 49,000 | 46,250 | 49,000 | 0.05946 | binh_thuong | con_lai | có | 24 |
+| 2022-01-20 | HHS | 9,620 | 10,350 | 9,700 | 9,620 | 9,700 | 0.008316 | binh_thuong | con_lai | có | 24 |
+| 2022-01-20 | ITA | 13,950 | 15,100 | 14,500 | 13,950 | 14,500 | 0.03943 | binh_thuong | con_lai | có | 24 |
+| 2022-01-20 | LGL | 9,700 | 10,450 | 9,800 | 9,700 | 9,800 | 0.01031 | binh_thuong | con_lai | có | 24 |
+| 2022-01-20 | MCP | 21,300 | 26,200 | 24,500 | 21,300 | 24,500 | 0.1502 | binh_thuong | con_lai | có | 24 |
+| 2022-01-20 | PHC | 13,300 | 14,400 | 13,500 | 13,300 | 13,500 | 0.01504 | binh_thuong | con_lai | có | 24 |
+| 2022-01-20 | PTC | 37,300 | 40,100 | 37,500 | 37,300 | 37,500 | 0.005362 | binh_thuong | con_lai | có | 24 |
+| 2022-01-20 | PTL | 11,400 | 12,600 | 11,800 | 11,400 | 11,800 | 0.03509 | binh_thuong | con_lai | có | 24 |
+| 2022-01-20 | RDP | 10,400 | 11,300 | 10,700 | 10,400 | 10,700 | 0.02885 | binh_thuong | con_lai | có | 24 |
+| 2022-01-20 | SCR | 17,800 | 19,250 | 18,000 | 17,800 | 18,000 | 0.01124 | binh_thuong | con_lai | có | 24 |
+| 2022-01-20 | TCH | 20,800 | 22,350 | 20,900 | 20,800 | 20,900 | 0.004808 | binh_thuong | con_lai | có | 24 |
+| 2022-01-20 | TDC | 23,200 | 25,250 | 24,700 | 23,200 | 24,700 | 0.06466 | binh_thuong | con_lai | có | 24 |
+| 2022-01-20 | TNA | 14,750 | 16,250 | 15,200 | 14,750 | 15,200 | 0.03051 | binh_thuong | con_lai | có | 24 |
+| 2022-01-20 | TVS | 40,750 | 44,200 | 42,600 | 40,750 | 42,600 | 0.0454 | binh_thuong | con_lai | có | 24 |
+| 2022-01-20 | UDC | 12,600 | 13,550 | 12,900 | 12,600 | 12,900 | 0.02381 | binh_thuong | con_lai | có | 24 |
+| 2022-01-20 | VOS | 13,200 | 14,250 | 13,400 | 13,200 | 13,400 | 0.01515 | binh_thuong | con_lai | có | 24 |
+| 2022-01-21 | CEE | 15,700 | 16,900 | 16,700 | 15,700 | 16,700 | 0.06369 | binh_thuong | con_lai | có | 5 |
+| 2022-01-21 | DRH | 25,700 | 27,550 | 25,800 | 25,700 | 25,800 | 0.003891 | binh_thuong | con_lai | có | 5 |
+| 2022-01-21 | HAI | 5,790 | 6,290 | 5,900 | 5,790 | 5,900 | 0.019 | binh_thuong | con_lai | có | 5 |
+| 2022-01-21 | PIT | 8,160 | 8,900 | 8,700 | 8,160 | 8,700 | 0.06618 | binh_thuong | con_lai | có | 5 |
+| 2022-01-21 | VNS | 10,050 | 11,200 | 11,000 | 10,050 | 11,000 | 0.09453 | binh_thuong | con_lai | có | 5 |
+| 2022-06-21 | MIG | 29,050 | 24,900 | 25,300 | 21,950 | 25,300 | -0.1291 | ngay_GDKHQ | con_lai | có | 2 |
+
+_… còn 22 dòng, xem file CSV._
+
+Chi tiết: `reports/data_quality/ref_source_price.csv`
+
+
+### Close nghi sai, CHƯA cách ly (chỉ liệt kê)
+
+Ngày có ≥ 5 mã được trọng tài chọn ref_price_cafef: nhiều mã cùng lúc có close phiên trước không khớp giá tham chiếu → nghi close phiên trước của CafeF sai cả ngày. ref_price_cafef > close trước không thể do sự kiện quyền (sự kiện làm giảm giá tham chiếu) → nghi close trước sai. ref_price_cafef < close trước: sự kiện CafeF điều chỉnh bỏ sót hoặc close trước sai — cần tra tay.
+
+| date | so_ma | ref_cao_hon_close_truoc | trong_mau |
+|---|---|---|---|
+| 2022-01-20 | 24 | 24 | có |
+| 2022-01-21 | 5 | 5 | có |
+| 2024-03-07 | 8 | 7 | có |
+
+Phiên lẻ (ngày < 5 mã) thuộc nhóm còn lại, xếp theo mức ref_cafef lệch close trước:
+
+| date | ticker | prev_close | close | ref_price_cafef | ref_alt | ref_final | ref_cafef_vs_close_truoc | kind_theo_ref_alt | nhom | trong_mau | so_ma_cung_ngay |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-07-21 | TRA | 76,200 | 38,200 | 37,100 | 76,200 | 37,100 | -0.5131 | binh_thuong | con_lai | không | 1 |
+| 2026-10-07 | GMD | 78,000 | 54,200 | 52,000 | 78,000 | 52,000 | -0.3333 | binh_thuong | con_lai | không | 2 |
+| 2026-07-09 | OPC | 23,200 | 20,000 | 19,150 | 23,200 | 19,150 | -0.1746 | binh_thuong | con_lai | không | 1 |
+| 2021-07-07 | ASG | 38,200 | 31,700 | 31,800 | 26,500 | 31,800 | -0.1675 | ngay_GDKHQ | con_lai | có | 1 |
+| 2025-09-08 | MSB | 17,700 | 13,850 | 14,750 | 17,700 | 14,750 | -0.1667 | binh_thuong | con_lai | không | 1 |
+| 2023-07-27 | VNS | 25,650 | 20,150 | 21,700 | 21,750 | 21,700 | -0.154 | ngay_GDKHQ | con_lai | có | 1 |
+| 2022-06-21 | MIG | 29,050 | 24,900 | 25,300 | 21,950 | 25,300 | -0.1291 | ngay_GDKHQ | con_lai | có | 2 |
+| 2021-08-05 | SVC | 63,900 | 74,900 | 71,000 | 63,900 | 71,000 | 0.1111 | binh_thuong | con_lai | có | 2 |
+| 2025-05-14 | FTS | 39,300 | 36,100 | 35,250 | 39,300 | 35,250 | -0.1031 | binh_thuong | con_lai | không | 1 |
+| 2025-05-22 | SAV | 18,400 | 16,100 | 16,550 | 18,400 | 16,550 | -0.1005 | binh_thuong | con_lai | không | 1 |
+| 2026-10-07 | KDH | 14,850 | 13,550 | 13,500 | 14,850 | 13,500 | -0.09091 | binh_thuong | con_lai | không | 2 |
+| 2025-05-13 | TPB | 14,750 | 13,600 | 13,750 | 14,750 | 13,750 | -0.0678 | binh_thuong | con_lai | không | 1 |
+| 2026-05-28 | DHM | 6,900 | 6,450 | 6,450 | 2,400 | 6,450 | -0.06522 | ngay_GDKHQ | con_lai | không | 1 |
+| 2021-08-11 | CVT | 37,950 | 41,000 | 39,650 | 37,950 | 39,650 | 0.0448 | binh_thuong | con_lai | có | 4 |
+| 2021-01-29 | VCA | 11,400 | 12,700 | 11,900 | 11,400 | 11,900 | 0.04386 | binh_thuong | con_lai | không | 1 |
+| 2022-12-20 | SJF | 3,800 | 3,480 | 3,700 | 3,800 | 3,700 | -0.02632 | binh_thuong | con_lai | có | 1 |
+| 2021-07-06 | IJC | 31,100 | 28,500 | 30,600 | 31,100 | 30,600 | -0.01608 | binh_thuong | con_lai | có | 3 |
+| 2020-06-11 | VCA | 12,800 | 11,800 | 12,600 | 12,800 | 12,600 | -0.01562 | binh_thuong | con_lai | không | 2 |
+| 2025-07-24 | MWG | 70,500 | 69,500 | 69,500 | 63,400 | 69,500 | -0.01418 | ngay_GDKHQ | con_lai | không | 1 |
+| 2021-07-06 | SCR | 11,400 | 10,500 | 11,250 | 11,400 | 11,250 | -0.01316 | binh_thuong | con_lai | có | 3 |
+| 2021-08-11 | SFI | 45,500 | 49,000 | 45,800 | 45,500 | 45,800 | 0.006593 | binh_thuong | con_lai | có | 4 |
+| 2021-08-05 | DLG | 3,080 | 3,310 | 3,100 | 3,080 | 3,100 | 0.006494 | binh_thuong | con_lai | có | 2 |
+| 2021-08-11 | PGC | 18,300 | 19,650 | 18,400 | 18,300 | 18,400 | 0.005464 | binh_thuong | con_lai | có | 4 |
+| 2021-08-11 | YEG | 18,800 | 17,400 | 18,700 | 18,800 | 18,700 | -0.005319 | binh_thuong | con_lai | có | 4 |
+| 2021-07-06 | CTG | 52,300 | 48,500 | 52,100 | 52,300 | 52,100 | -0.003824 | binh_thuong | con_lai | có | 3 |
+| 2022-11-07 | UDC | 5,810 | 5,390 | 5,800 | 5,810 | 5,800 | -0.001721 | binh_thuong | con_lai | có | 1 |
+| 2023-06-14 | PDN | 179,700 | 179,700 | 179,700 | 88,400 | 179,700 | 0 | ngay_GDKHQ | con_lai | có | 1 |
+| 2026-05-29 | VIP | 11,350 | 11,350 | 11,350 | 10,350 | 11,350 | 0 | ngay_GDKHQ | con_lai | không | 1 |
+
+
+## 6c. Sự kiện quyền ghi tay (config/corporate_actions_manual.csv)
+
+Chỉ dùng khi CẢ HAI nguồn CafeF bỏ sót sự kiện (ref_price_cafef và ref_alt đều bằng close trước); loader báo lỗi nếu dòng ghi tay rơi vào phiên CafeF đã có sự kiện. Phiên không bị cách ly. ref = (close trước − cổ tức tiền) / (1 + tỷ lệ cổ phiếu), làm tròn bước giá, hoặc ref ghi trực tiếp.
+
+1 sự kiện ghi tay đã áp dụng (file có 1 dòng).
+
+| ticker | ex_date | prev_close | close | cash_per_share | stock_ratio | ref | ref_final | factor | source |
+|---|---|---|---|---|---|---|---|---|---|
+| MWG | 2021-08-30 | 164,500 | 110,600 | 500 | 0.5 |  | 109,300 | 0.6644 | VSD https://vsd.vn/en/ad/143977 (Payment of 2020 Cash and Stock Dividend; ĐKCC 2021-08-31): cổ tức tiền 500đ/cp + cổ phiếu 2:1 (50%) cùng ngày GDKHQ. Đối chiếu: chứng quyền CMWG2107 giá thực hiện điều chỉnh 165.000 → 109.632 (hệ số ≈ 0,664) |
+
+
+## 7. Sự kiện điều chỉnh (adjustment_factors) — ba cách tính ref
+
+Toàn thị trường: A_ref_price_cafef 67,578 sự kiện; B_ref_alt 2,613 sự kiện; F_ref_final 2,757 sự kiện.
+
+Mã VN30, trung bình sự kiện/mã/năm: A = 18.0; B = 1.0; F = 1.1 (thực tế khoảng 1–3). F là cách đang dùng trong bars (adjustment_factors/close_adj).
+
+| ticker | A_2020 | A_2021 | A_2022 | A_2023 | A_2024 | A_2025 | A_2026 | B_2020 | B_2021 | B_2022 | B_2023 | B_2024 | B_2025 | B_2026 | F_2020 | F_2021 | F_2022 | F_2023 | F_2024 | F_2025 | F_2026 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| ACB | 2 | 4 | 93 | 49 | 2 | 2 | 2 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
+| BCM | 129 | 4 | 3 | 0 | 2 | 1 | 2 | 1 | 2 | 1 | 1 | 1 | 0 | 1 | 3 | 2 | 1 | 1 | 1 | 0 | 1 |
+| BID | 0 | 2 | 66 | 40 | 2 | 2 | 5 | 1 | 1 | 0 | 1 | 1 | 1 | 2 | 1 | 1 | 0 | 1 | 1 | 1 | 2 |
+| BSR | 0 | 0 | 0 | 0 | 0 | 3 | 2 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 1 |
+| BVH | 0 | 4 | 9 | 31 | 2 | 2 | 2 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
+| CTD | 0 | 2 | 22 | 25 | 2 | 3 | 2 | 1 | 1 | 0 | 1 | 1 | 2 | 1 | 1 | 1 | 0 | 1 | 1 | 2 | 1 |
+| CTG | 0 | 5 | 97 | 37 | 1 | 3 | 2 | 1 | 2 | 0 | 1 | 0 | 2 | 1 | 1 | 3 | 0 | 1 | 0 | 2 | 1 |
+| DGC | 1 | 2 | 3 | 1 | 2 | 2 | 10 | 2 | 2 | 2 | 1 | 1 | 1 | 1 | 2 | 2 | 2 | 1 | 2 | 1 | 1 |
+| EIB | 0 | 5 | 73 | 51 | 2 | 1 | 0 | 0 | 0 | 0 | 2 | 1 | 0 | 0 | 0 | 0 | 0 | 2 | 1 | 0 | 0 |
+| FPT | 1 | 1 | 4 | 2 | 3 | 4 | 4 | 2 | 2 | 2 | 2 | 2 | 3 | 3 | 2 | 2 | 2 | 2 | 2 | 3 | 3 |
+| GAS | 0 | 2 | 2 | 2 | 2 | 2 | 2 | 1 | 1 | 1 | 2 | 1 | 1 | 1 | 1 | 1 | 1 | 2 | 1 | 1 | 1 |
+| GVR | 32 | 5 | 89 | 45 | 2 | 2 | 2 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
+| HDB | 2 | 4 | 81 | 60 | 3 | 2 | 2 | 2 | 1 | 1 | 2 | 2 | 1 | 1 | 2 | 1 | 1 | 2 | 2 | 1 | 1 |
+| HPG | 1 | 3 | 75 | 35 | 2 | 2 | 3 | 1 | 1 | 1 | 0 | 1 | 1 | 2 | 1 | 1 | 1 | 0 | 1 | 1 | 2 |
+| KDH | 0 | 1 | 53 | 48 | 2 | 2 | 2 | 1 | 1 | 1 | 1 | 1 | 1 | 0 | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
+| LPB | 119 | 5 | 101 | 63 | 1 | 2 | 12 | 2 | 1 | 2 | 1 | 1 | 0 | 1 | 4 | 1 | 2 | 1 | 1 | 1 | 1 |
+| MBB | 0 | 5 | 82 | 55 | 1 | 3 | 3 | 1 | 1 | 1 | 2 | 1 | 2 | 2 | 1 | 1 | 1 | 2 | 1 | 2 | 2 |
+| MCH | 197 | 215 | 218 | 211 | 232 | 226 | 3 | 1 | 2 | 0 | 1 | 3 | 2 | 2 | 1 | 2 | 0 | 1 | 5 | 3 | 2 |
+| MSN | 0 | 2 | 4 | 0 | 1 | 0 | 1 | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 1 | 2 | 2 | 0 | 0 | 0 | 0 |
+| MWG | 0 | 1 | 19 | 31 | 1 | 2 | 3 | 1 | 0 | 2 | 0 | 1 | 1 | 1 | 1 | 1 | 2 | 0 | 1 | 1 | 1 |
+| NVL | 1 | 3 | 21 | 61 | 0 | 1 | 6 | 0 | 3 | 0 | 0 | 0 | 0 | 2 | 0 | 3 | 0 | 0 | 0 | 0 | 2 |
+| PDR | 0 | 2 | 17 | 43 | 1 | 2 | 1 | 2 | 2 | 1 | 0 | 1 | 1 | 0 | 2 | 2 | 1 | 0 | 1 | 1 | 0 |
+| PLX | 0 | 1 | 48 | 47 | 2 | 2 | 2 | 2 | 1 | 1 | 1 | 1 | 1 | 1 | 2 | 1 | 1 | 1 | 1 | 1 | 1 |
+| PNJ | 0 | 2 | 6 | 2 | 3 | 3 | 3 | 2 | 2 | 4 | 3 | 2 | 2 | 2 | 2 | 2 | 4 | 3 | 2 | 2 | 2 |
+| POW | 0 | 7 | 105 | 58 | 1 | 2 | 1 | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 1 | 1 | 0 | 0 | 0 | 1 | 0 |
+| REE | 0 | 0 | 5 | 1 | 2 | 3 | 9 | 1 | 0 | 2 | 2 | 2 | 2 | 2 | 1 | 0 | 2 | 2 | 2 | 2 | 2 |
+| ROS | 0 | 5 | 109 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| SAB | 0 | 1 | 4 | 2 | 3 | 2 | 18 | 2 | 1 | 3 | 3 | 3 | 1 | 2 | 2 | 1 | 3 | 3 | 3 | 1 | 2 |
+| SBT | 0 | 6 | 93 | 49 | 1 | 2 | 2 | 1 | 0 | 1 | 1 | 0 | 1 | 1 | 1 | 0 | 1 | 1 | 0 | 1 | 1 |
+| SHB | 1 | 3 | 98 | 54 | 1 | 4 | 1 | 1 | 2 | 1 | 1 | 1 | 3 | 1 | 1 | 2 | 1 | 1 | 1 | 3 | 1 |
+| SSB | 0 | 8 | 91 | 59 | 2 | 1 | 2 | 0 | 2 | 2 | 1 | 1 | 0 | 1 | 0 | 2 | 2 | 1 | 1 | 0 | 1 |
+| SSI | 0 | 4 | 88 | 47 | 2 | 3 | 2 | 2 | 2 | 1 | 1 | 1 | 2 | 1 | 2 | 2 | 1 | 1 | 1 | 2 | 1 |
+| STB | 0 | 3 | 105 | 45 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| TCB | 0 | 6 | 77 | 45 | 3 | 2 | 3 | 0 | 0 | 0 | 0 | 2 | 1 | 2 | 0 | 0 | 0 | 0 | 2 | 1 | 2 |
+| TCH | 1 | 6 | 127 | 90 | 0 | 2 | 2 | 2 | 1 | 3 | 1 | 0 | 2 | 1 | 2 | 1 | 4 | 1 | 0 | 2 | 1 |
+| TCX | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 3 |
+| TPB | 1 | 9 | 76 | 43 | 3 | 4 | 2 | 1 | 1 | 0 | 2 | 2 | 1 | 1 | 1 | 1 | 0 | 2 | 2 | 2 | 1 |
+| VCB | 0 | 2 | 2 | 1 | 1 | 4 | 3 | 1 | 1 | 0 | 1 | 0 | 2 | 1 | 1 | 1 | 0 | 1 | 0 | 2 | 1 |
+| VHM | 0 | 3 | 8 | 14 | 1 | 2 | 3 | 0 | 1 | 1 | 0 | 0 | 0 | 2 | 0 | 1 | 1 | 0 | 0 | 0 | 2 |
+| VIB | 143 | 3 | 83 | 52 | 3 | 4 | 3 | 1 | 1 | 1 | 3 | 3 | 2 | 2 | 1 | 1 | 1 | 3 | 3 | 2 | 2 |
+| VIC | 0 | 1 | 3 | 1 | 1 | 3 | 0 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 1 | 0 |
+| VJC | 0 | 1 | 2 | 0 | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 |
+| VNM | 0 | 0 | 5 | 2 | 4 | 4 | 3 | 2 | 3 | 3 | 2 | 3 | 2 | 2 | 2 | 3 | 3 | 2 | 3 | 2 | 2 |
+| VPB | 0 | 6 | 88 | 54 | 2 | 3 | 3 | 0 | 1 | 1 | 1 | 1 | 1 | 2 | 0 | 1 | 1 | 1 | 1 | 1 | 2 |
+| VPL | 0 | 0 | 0 | 0 | 0 | 2 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| VRE | 0 | 3 | 90 | 35 | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 |
+
+
+### 15 sự kiện lớn nhất của mã VN30 theo cách A (ref_price_cafef)
 
 | ex_date | ticker | prev_close | ref_price | factor |
 |---|---|---|---|---|
@@ -607,7 +777,7 @@ Mã VN30, trung bình sự kiện/mã/năm: A = 18.0; B = 1.0 (thực tế kho�
 | 2021-08-25 | VIB | 35,850 | 50,500 | 1.409 |
 
 
-### 5 sự kiện lớn nhất của mã VN30 theo cách B (ref_alt) — để đối chiếu tay với tin cổ tức
+### 5 sự kiện lớn nhất của mã VN30 theo cách B_ref_alt — để đối chiếu tay với tin cổ tức
 
 | ex_date | ticker | prev_close | ref_price | factor | thay_doi_gia_tham_chieu |
 |---|---|---|---|---|---|
@@ -618,13 +788,24 @@ Mã VN30, trung bình sự kiện/mã/năm: A = 18.0; B = 1.0 (thực tế kho�
 | 2026-08-06 | VHM | 153,000 | 76,500 | 0.5 | -50.00% |
 
 
+### 5 sự kiện lớn nhất của mã VN30 theo cách F_ref_final — để đối chiếu tay với tin cổ tức
+
+| ex_date | ticker | prev_close | ref_price | factor | thay_doi_gia_tham_chieu |
+|---|---|---|---|---|---|
+| 2022-06-03 | DGC | 233,600 | 107,700 | 0.461 | -53.90% |
+| 2026-08-06 | VHM | 153,000 | 76,500 | 0.5 | -50.00% |
+| 2024-06-20 | TCB | 48,300 | 24,150 | 0.5 | -50.00% |
+| 2025-12-05 | VIC | 267,000 | 133,500 | 0.5 | -50.00% |
+| 2023-09-14 | SAB | 166,800 | 83,400 | 0.5 | -50.00% |
+
+
 ## 8. Đối chiếu lợi suất: close_adj của mình so với 'Giá điều chỉnh' CafeF (mã VN30)
 
 Liệt kê ngày |lợi suất của mình − lợi suất CafeF| > 0.5%. Lợi suất tính bằng data.returns.
 
-**Lưu ý:** cách B KHÔNG phải phép kiểm tra độc lập: ref_alt được suy từ chính 'Giá điều chỉnh' của CafeF, nên khớp CafeF gần như theo cấu tạo. Phép đối chiếu này chỉ kiểm tra được cách A; tính đúng của các sự kiện cách B phải đối chiếu tay với tin cổ tức (mục 7).
+**Lưu ý:** cách B KHÔNG phải phép kiểm tra độc lập: ref_alt được suy từ chính 'Giá điều chỉnh' của CafeF, nên khớp CafeF gần như theo cấu tạo. Cách F chỉ lệch CafeF ở các phiên trọng tài chọn ref_price_cafef (mục 6b). Tính đúng của sự kiện phải đối chiếu tay với tin cổ tức (mục 7).
 
-Cách A_ref_price: 1,350 (mã, ngày) lệch; 15 ngày lệch lớn nhất:
+Cách A_ref_price_cafef: 1,350 (mã, ngày) lệch; 15 ngày lệch lớn nhất:
 
 | date | ticker | ret_mine | ret_ref | diff | trong_mau |
 |---|---|---|---|---|---|
@@ -648,51 +829,131 @@ Cách B_ref_alt: 0 (mã, ngày) lệch; 15 ngày lệch lớn nhất:
 
 _(không có dòng nào)_
 
-| ticker | A_ref_price_so_ngay | A_ref_price_trong_mau | B_ref_alt_so_ngay | B_ref_alt_trong_mau |
-|---|---|---|---|---|
-| ACB | 6 | 3 | 0 | 0 |
-| BCM | 110 | 6 | 0 | 0 |
-| BID | 6 | 3 | 0 | 0 |
-| BSR | 2 | 0 | 0 | 0 |
-| BVH | 4 | 2 | 0 | 0 |
-| CTD | 2 | 0 | 0 | 0 |
-| CTG | 5 | 3 | 0 | 0 |
-| DGC | 9 | 4 | 0 | 0 |
-| EIB | 4 | 3 | 0 | 0 |
-| FPT | 8 | 4 | 0 | 0 |
-| GAS | 5 | 2 | 0 | 0 |
-| GVR | 36 | 2 | 0 | 0 |
-| HDB | 8 | 4 | 0 | 0 |
-| HPG | 5 | 2 | 0 | 0 |
-| KDH | 9 | 5 | 0 | 0 |
-| LPB | 133 | 10 | 0 | 0 |
-| MBB | 6 | 3 | 0 | 0 |
-| MCH | 593 | 413 | 0 | 0 |
-| MSN | 6 | 4 | 0 | 0 |
-| MWG | 7 | 2 | 0 | 0 |
-| NVL | 9 | 7 | 0 | 0 |
-| PDR | 10 | 6 | 0 | 0 |
-| PLX | 5 | 2 | 0 | 0 |
-| PNJ | 7 | 3 | 0 | 0 |
-| POW | 10 | 8 | 0 | 0 |
-| REE | 3 | 2 | 0 | 0 |
-| ROS | 60 | 60 | 0 | 0 |
-| SAB | 9 | 5 | 0 | 0 |
-| SBT | 6 | 4 | 0 | 0 |
-| SHB | 13 | 11 | 0 | 0 |
-| SSB | 5 | 4 | 0 | 0 |
-| SSI | 10 | 6 | 0 | 0 |
-| STB | 3 | 2 | 0 | 0 |
-| TCB | 3 | 1 | 0 | 0 |
-| TCH | 46 | 42 | 0 | 0 |
-| TCX | 1 | 0 | 0 | 0 |
-| TPB | 9 | 3 | 0 | 0 |
-| VCB | 7 | 3 | 0 | 0 |
-| VHM | 6 | 3 | 0 | 0 |
-| VIB | 127 | 5 | 0 | 0 |
-| VIC | 8 | 6 | 0 | 0 |
-| VJC | 5 | 2 | 0 | 0 |
-| VNM | 9 | 3 | 0 | 0 |
-| VPB | 6 | 3 | 0 | 0 |
-| VPL | 3 | 0 | 0 | 0 |
-| VRE | 6 | 3 | 0 | 0 |
+Cách F_ref_final: 14 (mã, ngày) lệch; 15 ngày lệch lớn nhất:
+
+| date | ticker | ret_mine | ret_ref | diff | trong_mau |
+|---|---|---|---|---|---|
+| 2021-08-30 | MWG | 0.01189 | -0.3276 | 0.3395 | có |
+| 2020-02-04 | SHB | 0.04615 | 0.2594 | -0.2133 | không |
+| 2020-02-05 | LPB | 0.04478 | 0.1516 | -0.1069 | không |
+| 2025-07-24 | MWG | 0 | 0.09679 | -0.09679 | không |
+| 2026-10-07 | KDH | 0.003704 | -0.08754 | 0.09125 | không |
+| 2025-05-13 | TPB | -0.01091 | -0.07803 | 0.06712 | không |
+| 2025-05-19 | LPB | -0.03824 | -0.1041 | 0.06585 | không |
+| 2025-11-07 | MCH | 0.03027 | 0.07595 | -0.04568 | không |
+| 2020-07-28 | LPB | 0.04938 | 0.08946 | -0.04007 | không |
+| 2020-06-16 | BCM | 0.05078 | 0.07599 | -0.02521 | không |
+| 2024-03-07 | DGC | 0.06991 | 0.08914 | -0.01923 | có |
+| 2020-02-05 | BCM | 0.06299 | 0.0799 | -0.0169 | không |
+| 2024-04-16 | MCH | 0.06236 | 0.07805 | -0.01569 | có |
+| 2020-06-11 | LPB | -0.06452 | -0.07427 | 0.009754 | không |
+
+| ticker | A_ref_price_cafef_so_ngay | A_ref_price_cafef_trong_mau | B_ref_alt_so_ngay | B_ref_alt_trong_mau | F_ref_final_so_ngay | F_ref_final_trong_mau |
+|---|---|---|---|---|---|---|
+| ACB | 6 | 3 | 0 | 0 | 0 | 0 |
+| BCM | 110 | 6 | 0 | 0 | 2 | 0 |
+| BID | 6 | 3 | 0 | 0 | 0 | 0 |
+| BSR | 2 | 0 | 0 | 0 | 0 | 0 |
+| BVH | 4 | 2 | 0 | 0 | 0 | 0 |
+| CTD | 2 | 0 | 0 | 0 | 0 | 0 |
+| CTG | 5 | 3 | 0 | 0 | 0 | 0 |
+| DGC | 9 | 4 | 0 | 0 | 1 | 1 |
+| EIB | 4 | 3 | 0 | 0 | 0 | 0 |
+| FPT | 8 | 4 | 0 | 0 | 0 | 0 |
+| GAS | 5 | 2 | 0 | 0 | 0 | 0 |
+| GVR | 36 | 2 | 0 | 0 | 0 | 0 |
+| HDB | 8 | 4 | 0 | 0 | 0 | 0 |
+| HPG | 5 | 2 | 0 | 0 | 0 | 0 |
+| KDH | 9 | 5 | 0 | 0 | 1 | 0 |
+| LPB | 133 | 10 | 0 | 0 | 4 | 0 |
+| MBB | 6 | 3 | 0 | 0 | 0 | 0 |
+| MCH | 593 | 413 | 0 | 0 | 2 | 1 |
+| MSN | 6 | 4 | 0 | 0 | 0 | 0 |
+| MWG | 7 | 2 | 0 | 0 | 2 | 1 |
+| NVL | 9 | 7 | 0 | 0 | 0 | 0 |
+| PDR | 10 | 6 | 0 | 0 | 0 | 0 |
+| PLX | 5 | 2 | 0 | 0 | 0 | 0 |
+| PNJ | 7 | 3 | 0 | 0 | 0 | 0 |
+| POW | 10 | 8 | 0 | 0 | 0 | 0 |
+| REE | 3 | 2 | 0 | 0 | 0 | 0 |
+| ROS | 60 | 60 | 0 | 0 | 0 | 0 |
+| SAB | 9 | 5 | 0 | 0 | 0 | 0 |
+| SBT | 6 | 4 | 0 | 0 | 0 | 0 |
+| SHB | 13 | 11 | 0 | 0 | 1 | 0 |
+| SSB | 5 | 4 | 0 | 0 | 0 | 0 |
+| SSI | 10 | 6 | 0 | 0 | 0 | 0 |
+| STB | 3 | 2 | 0 | 0 | 0 | 0 |
+| TCB | 3 | 1 | 0 | 0 | 0 | 0 |
+| TCH | 46 | 42 | 0 | 0 | 0 | 0 |
+| TCX | 1 | 0 | 0 | 0 | 0 | 0 |
+| TPB | 9 | 3 | 0 | 0 | 1 | 0 |
+| VCB | 7 | 3 | 0 | 0 | 0 | 0 |
+| VHM | 6 | 3 | 0 | 0 | 0 | 0 |
+| VIB | 127 | 5 | 0 | 0 | 0 | 0 |
+| VIC | 8 | 6 | 0 | 0 | 0 | 0 |
+| VJC | 5 | 2 | 0 | 0 | 0 | 0 |
+| VNM | 9 | 3 | 0 | 0 | 0 | 0 |
+| VPB | 6 | 3 | 0 | 0 | 0 | 0 |
+| VPL | 3 | 0 | 0 | 0 | 0 | 0 |
+| VRE | 6 | 3 | 0 | 0 | 0 | 0 |
+
+
+## 9. Kiểm tra: lợi suất close_adj vượt biên độ + 1 bước giá
+
+close_adj theo ref_final (cách F). Ngưỡng = biên độ sàn + 1 bước giá của close trước. Phiên gộp nhiều ngày (sau tạm ngừng, sau ngày thiếu dữ liệu toàn thị trường) và phiên đầu trên HOSE có thể vượt biên độ hợp lệ nên tách riêng.
+
+
+### Mã đang trong rổ VN30: phiên một ngày vượt ngưỡng (phải = 0)
+
+**ĐẠT: 0 phiên.**
+
+Phiên gộp nhiều ngày / phiên đầu trên HOSE của mã VN30 vượt ngưỡng (không tính lỗi): 6.
+
+| date | ticker | exchange | prev_close | close | ref_price | ret | threshold | kind | trong_mau | vn30_tai_ngay | nhom |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2020-03-12 | HPG | HOSE | 21,650 | 19,250 | 21,650 | -0.1109 | 0.07231 | sau_tam_ngung | không | có | con_lai |
+| 2025-08-15 | VJC | HOSE | 127,400 | 145,600 | 127,400 | 0.1429 | 0.07078 | sau_tam_ngung | không | có | con_lai |
+| 2025-08-15 | VPB | HOSE | 28,800 | 31,100 | 28,800 | 0.07986 | 0.07174 | sau_tam_ngung | không | có | con_lai |
+| 2026-02-02 | GVR | HOSE | 38,200 | 41,800 | 38,200 | 0.09424 | 0.07131 | sau_ngay_thieu_du_lieu | không | có | con_lai |
+| 2026-02-02 | MWG | HOSE | 85,500 | 93,700 | 85,500 | 0.09591 | 0.07117 | sau_ngay_thieu_du_lieu | không | có | con_lai |
+| 2026-02-02 | VNM | HOSE | 67,700 | 72,600 | 67,700 | 0.07238 | 0.07148 | sau_ngay_thieu_du_lieu | không | có | con_lai |
+
+
+### Giới hạn đã biết: mã ngoài VN30 (nhóm còn lại), phiên một ngày vượt ngưỡng
+
+Cả hai nguồn CafeF đều không có sự kiện (giá tham chiếu = close trước) nhưng giá đổi quá biên độ: sự kiện bỏ sót hoặc close sai. Chưa sửa, chỉ liệt kê. Nhóm mã chờ tra / nghi chuyển sàn không liệt kê ở đây (phụ thuộc exchange_history).
+
+30 phiên (16 trong mẫu).
+
+| date | ticker | exchange | prev_close | close | ref_price | ret | threshold | kind | trong_mau | vn30_tai_ngay | nhom |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2020-03-03 | HHP | HOSE | 12,800 | 13,800 | 12,800 | 0.07812 | 0.07391 | binh_thuong | không | không | con_lai |
+| 2020-06-03 | MCP | HOSE | 14,300 | 12,600 | 14,300 | -0.1189 | 0.0735 | binh_thuong | không | không | con_lai |
+| 2020-06-05 | VCA | HOSE | 11,700 | 12,700 | 11,700 | 0.08547 | 0.07427 | binh_thuong | không | không | con_lai |
+| 2020-06-17 | HHS | HOSE | 5,060 | 4,360 | 5,060 | -0.1383 | 0.07198 | binh_thuong | không | không | con_lai |
+| 2020-07-14 | IMP | HOSE | 59,200 | 46,300 | 52,900 | -0.1248 | 0.07169 | ngay_GDKHQ | không | không | con_lai |
+| 2020-07-29 | CLW | HOSE | 27,200 | 24,350 | 27,200 | -0.1048 | 0.07184 | binh_thuong | không | không | con_lai |
+| 2020-08-06 | TYA | HOSE | 17,300 | 14,300 | 17,300 | -0.1734 | 0.07289 | binh_thuong | không | không | con_lai |
+| 2020-08-19 | KHP | HOSE | 9,000 | 6,800 | 9,000 | -0.2444 | 0.07111 | binh_thuong | không | không | con_lai |
+| 2020-08-20 | TNA | HOSE | 17,300 | 15,900 | 17,300 | -0.08092 | 0.07289 | binh_thuong | không | không | con_lai |
+| 2020-10-14 | SGR | HOSE | 28,500 | 19,400 | 28,500 | -0.3193 | 0.07175 | binh_thuong | không | không | con_lai |
+| 2021-01-06 | VCA | HOSE | 11,000 | 12,200 | 11,000 | 0.1091 | 0.07455 | binh_thuong | không | không | con_lai |
+| 2021-01-13 | VCA | HOSE | 13,000 | 14,100 | 13,000 | 0.08462 | 0.07385 | binh_thuong | không | không | con_lai |
+| 2021-01-21 | VCA | HOSE | 13,000 | 14,000 | 13,000 | 0.07692 | 0.07385 | binh_thuong | không | không | con_lai |
+| 2021-01-28 | VCA | HOSE | 12,800 | 11,400 | 12,800 | -0.1094 | 0.07391 | binh_thuong | không | không | con_lai |
+| 2021-06-03 | ABT | HOSE | 29,000 | 31,100 | 29,000 | 0.07241 | 0.07172 | binh_thuong | có | không | con_lai |
+| 2021-07-12 | ASG | HOSE | 30,800 | 28,200 | 30,800 | -0.08442 | 0.07162 | binh_thuong | có | không | con_lai |
+| 2021-07-19 | ABT | HOSE | 28,100 | 25,800 | 28,100 | -0.08185 | 0.07178 | binh_thuong | có | không | con_lai |
+| 2021-07-23 | TN1 | HOSE | 63,000 | 42,950 | 29,500 | 0.4559 | 0.07159 | ngay_GDKHQ | có | không | con_lai |
+| 2021-08-06 | CAV | HOSE | 60,000 | 64,500 | 60,000 | 0.075 | 0.07167 | binh_thuong | có | không | con_lai |
+| 2021-08-11 | ASG | HOSE | 28,000 | 30,300 | 28,000 | 0.08214 | 0.07179 | binh_thuong | có | không | con_lai |
+| 2021-12-15 | VSI | HOSE | 26,100 | 24,100 | 26,100 | -0.07663 | 0.07192 | binh_thuong | có | không | con_lai |
+| 2022-04-28 | TIP | HOSE | 31,100 | 28,700 | 31,100 | -0.07717 | 0.07161 | binh_thuong | có | không | con_lai |
+| 2022-05-13 | CHP | HOSE | 25,900 | 23,800 | 25,900 | -0.08108 | 0.07193 | binh_thuong | có | không | con_lai |
+| 2022-07-15 | SVC | HOSE | 102,700 | 95,000 | 102,700 | -0.07498 | 0.07097 | binh_thuong | có | không | con_lai |
+| 2022-09-16 | L10 | HOSE | 28,500 | 25,600 | 28,500 | -0.1018 | 0.07175 | binh_thuong | có | không | con_lai |
+| 2022-10-21 | HUB | HOSE | 25,500 | 21,000 | 22,850 | -0.08096 | 0.07196 | ngay_GDKHQ | có | không | con_lai |
+| 2023-06-15 | PDN | HOSE | 179,700 | 94,500 | 179,700 | -0.4741 | 0.07056 | binh_thuong | có | không | con_lai |
+| 2023-08-10 | GTA | HOSE | 16,800 | 15,150 | 16,800 | -0.09821 | 0.07298 | binh_thuong | có | không | con_lai |
+| 2023-12-27 | LGC | HOSE | 57,000 | 51,200 | 57,000 | -0.1018 | 0.07175 | binh_thuong | có | không | con_lai |
+| 2024-08-13 | DTT | HOSE | 19,550 | 17,450 | 19,550 | -0.1074 | 0.07256 | binh_thuong | có | không | con_lai |
