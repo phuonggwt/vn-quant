@@ -1,0 +1,168 @@
+# Nhật ký dự án vn-quant — Mốc 1 (dữ liệu)
+
+Ghi lại các quyết định xử lý dữ liệu CafeF ở mốc 1. Số liệu lấy từ `reports/data_quality.md`.
+Nguồn: 7 file giá HOSE (2020-01-02 → 2026-11-27; 460 mã, 1.719 phiên, 690.568 dòng) và 14 file chỉ số VN30/VNINDEX.
+Giai đoạn trong mẫu: 2021-02-01 → 2024-12-31.
+
+Nguyên tắc chung:
+- Không sửa số liệu nguồn và không suy đoán.
+- Ô sai thì cách ly (đặt NaN) và ghi giá trị gốc cùng lý do vào bảng `*_rejected`.
+- Thông tin lấy từ ngoài CafeF đi qua file ghi tay trong `config/`, có cột `source`. Dòng chưa có nguồn ghi "CẦN TRA" và không được dùng.
+
+---
+
+## 1. Cách ly theo ô với giá mở/cao/thấp (OHL)
+
+- **Vấn đề:** Nhiều dòng có giá mở/cao/thấp ≤ 0 hoặc mâu thuẫn với giá mở và đóng cửa (high < max(open, close), low > min(open, close)).
+- **Bằng chứng:**
+  - 223 dòng: high sai 120, low sai 100, giá ≤ 0 là 3.
+  - Lỗi dồn vào vài ngày: 2020-12-30 (41 dòng), 2021-02-08 (40), 2021-02-09 (19), 2025-05-05 → 08 (78).
+  - Ở các dòng này, giá đóng cửa, giá tham chiếu và khối lượng vẫn hợp lệ.
+- **Phương án:**
+  - (a) Bỏ cả dòng.
+  - (b) Sửa OHL theo open/close.
+  - (c) Cách ly riêng ô OHL.
+- **Chọn (c):**
+  - Đặt open/high/low = NaN; giữ nguyên close, ref và volume.
+  - Giá trị gốc và lý do ghi vào `bars_rejected`.
+  - `validate_bars` cho phép OHL trống.
+  - Lý do: lợi suất chỉ dùng close. Bỏ cả dòng sẽ tạo lỗ hổng giả trong chuỗi giá, còn sửa OHL là tự bịa số liệu.
+
+## 2. ref = 0 ở phiên đầu trên HOSE (niêm yết mới và chuyển sàn)
+
+- **Vấn đề:** Ở 9 phiên, CafeF ghi "Thay đổi" đúng bằng giá đóng cửa, nên ref = close − thay đổi = 0.
+- **Bằng chứng:**
+  - Cả 9 phiên đều là phiên đầu của mã trên HOSE.
+  - 5 mã niêm yết mới: BKG, TNH, SBG, HNA, QNP.
+  - 4 mã chuyển sàn: MIG, NHA, VIX, TCI. File "HOSE" của CafeF vẫn chứa lịch sử các mã này ở sàn cũ: MIG 257 phiên, NHA 258, VIX 248, TCI 995.
+- **Phương án:**
+  - (a) Lấy ref = close phiên trước.
+  - (b) Suy sàn cũ bằng heuristic.
+  - (c) Cách ly ô ref, còn sàn lấy từ file ghi tay.
+- **Chọn (c):**
+  - ref = NaN chỉ được phép ở phiên đầu trên một sàn; phiên này được gắn cờ `is_first_hose_day`.
+  - Sàn của từng phiên lấy từ `config/exchange_history.csv`. Phiên trước ngày lên HOSE của 4 mã trên ghi `OTHER`.
+  - Gặp ref ≤ 0 ở phiên không phải phiên đầu thì báo lỗi và yêu cầu khai báo lịch sử sàn.
+  - `list_date` = phiên đầu trên HOSE.
+  - Lý do: ngày đầu trên sàn có biên độ riêng, không có giá tham chiếu thật. Đoán sàn bằng heuristic không truy vết được.
+
+## 3. Luật UPCoM: giá tham chiếu = giá bình quân
+
+- **Vấn đề:** Ở các phiên thuộc sàn cũ, ref thường khác close phiên trước. Nếu coi đó là HOSE thì sẽ ra rất nhiều "sự kiện" và vi phạm biên độ giả.
+- **Bằng chứng:**
+  - 1.758 phiên được ghi OTHER.
+  - Heuristic tìm thêm 40 mã có quý với ≥ 60% phiên ref ≠ close trước, hoặc có ≥ 3 phiên biến động > 7,5% trong khi ref = close trước.
+  - 7 mã từng thuộc VN30 cũng có dấu hiệu này: MCH, BCM, VIB, SHB, ACB, LPB, DGC.
+- **Phương án:**
+  - (a) Tự gán sàn theo heuristic.
+  - (b) Heuristic chỉ dùng để liệt kê, sàn ghi tay có nguồn.
+- **Chọn (b):**
+  - Ở UPCoM, giá tham chiếu là bình quân gia quyền phiên trước, nên ref ≠ close là bình thường. Các phiên UPCOM/OTHER được tách khỏi chẩn đoán giá tham chiếu và kiểm tra biên độ.
+  - 7 mã VN30 nằm trong `exchange_history.csv` với nguồn "CẦN TRA"; 40 mã còn lại chỉ được liệt kê.
+  - Thêm phép kiểm: mã đang trong VN30 phải ở HOSE. Kết quả hiện tại: 0 vi phạm.
+
+## 4. Cột "Thay đổi" của CafeF nhiễu hàng loạt
+
+- **Vấn đề:** ref_price_cafef = close − "Thay đổi" thường không bằng close phiên trước ở những ngày không có sự kiện.
+- **Bằng chứng:**
+  - 69.803 phiên HOSE có ref ≠ close trước. Nhiều nhất năm 2022 (34.107, trong đó 22.384 lệch đúng 1 bước giá) và 2023 (20.979).
+  - Dùng ref_price_cafef thì ra 67.578 sự kiện điều chỉnh; mã VN30 trung bình 18 sự kiện/mã/năm, thực tế chỉ khoảng 1–3.
+  - Nhiễu tập trung từ T12/2021 đến T8/2023 và trong năm 2026.
+- **Phương án:**
+  - (a) Dùng nguyên ref_price_cafef.
+  - (b) Bỏ qua lệch ≤ 1 bước giá.
+  - (c) Suy ref_alt từ "Giá điều chỉnh" của CafeF: ref_alt = close trước × bước nhảy của tỷ lệ adj/close, chỉ khi bước nhảy vượt sai số làm tròn ±5đ.
+- **Chọn:** tính cả hai cách rồi so sánh (xem mục 5). Với ref_alt: 2.613 sự kiện, mã VN30 khoảng 1,0 sự kiện/mã/năm.
+
+## 5. Chọn ref_final: ref_alt, dùng biên độ làm trọng tài
+
+- **Vấn đề:** Mỗi nguồn đều có chỗ sai.
+  - ref_alt đôi khi bỏ sót sự kiện, đặt sự kiện lệch ngày, hoặc có bước nhảy giả. Ví dụ: PDN 2023-06-14 bị đặt sớm 1 ngày; MWG 2025-07-24 có sự kiện giả 10%.
+  - ref_price_cafef thì nhiễu như mục 4.
+- **Bằng chứng** (vi phạm biên độ ±7% + 1 bước giá, phiên thường, trong mẫu):
+  - Tính trên toàn thị trường: ref_price_cafef 333, ref_alt 491.
+  - Riêng nhóm không dính nghi vấn chuyển sàn:
+    - ref_price_cafef: 107 phiên.
+    - ref_alt: 60 phiên.
+    - Ở 44/45 phiên mà chỉ ref_alt vi phạm, close nằm trong biên độ tính từ ref_price_cafef. Trong đó 23 phiên close đúng bằng trần hoặc sàn.
+- **Phương án:**
+  - (a) Chỉ dùng ref_price_cafef.
+  - (b) Chỉ dùng ref_alt.
+  - (c) Kết hợp hai nguồn.
+- **Chọn (c), `select_reference`:**
+  - Mặc định ref_final = ref_alt.
+  - Ở phiên HOSE (ngày thường hoặc ngày sự kiện theo ref_alt): nếu close vượt biên độ tính từ ref_alt mà nằm trong biên độ tính từ ref_price_cafef thì dùng ref_price_cafef.
+  - Không áp dụng trọng tài ở phiên đầu trên HOSE, phiên sau tạm ngừng và phiên ngay sau ngày thiếu dữ liệu.
+  - Nguồn được chọn ghi ở `bars_extra.ref_source`; cả hai giá gốc đều được giữ lại.
+  - `bars.ref_price` = ref_final, nên `adjustment_factors`, `close_adj` và các cờ trần/sàn đều dùng giá này.
+- **Kết quả:**
+  - Trọng tài đổi 157 phiên (107 trong mẫu).
+  - Vi phạm phiên thường ở nhóm còn lại: 14 trong mẫu, 28 toàn bộ.
+  - Mã VN30: trung vị 1 sự kiện/mã/năm, tối đa 5.
+- **Lý do:** biên độ ±7% là luật sàn, kiểm chứng được mà không cần nguồn ngoài. Không có nguồn nào đúng hoàn toàn.
+
+## 6. Sự kiện ghi tay: MWG 2021-08-30
+
+- **Vấn đề:** Phiên có sự kiện thật nhưng cả hai nguồn CafeF cùng bỏ sót.
+- **Bằng chứng:** Close giảm từ 164.500 xuống 110.600 (−32,8%), trong khi ref_price_cafef = ref_alt = 164.500. Đây là mã VN30.
+- **Phương án:**
+  - (a) Cách ly phiên.
+  - (b) Thêm sự kiện ghi tay có nguồn.
+- **Chọn (b):** `config/corporate_actions_manual.csv`.
+  - Nội dung: cổ tức tiền 500đ/cp và cổ phiếu tỷ lệ 2:1, cùng ngày GDKHQ.
+  - Nguồn: VSD https://vsd.vn/en/ad/143977.
+  - ref = (164.500 − 500) / 1,5 = 109.300 (đã làm tròn bước giá), hệ số 0,6644.
+  - Đối chiếu: giá thực hiện chứng quyền CMWG2107 được điều chỉnh từ 165.000 xuống 109.632, hệ số ≈ 0,664.
+  - Quy tắc: dòng ghi tay chỉ dùng khi cả hai nguồn CafeF bỏ sót sự kiện; nếu CafeF đã có sự kiện ở phiên đó thì báo lỗi. Phiên không bị cách ly.
+  - Thêm phép kiểm: mã đang trong VN30 không được có lợi suất close_adj một ngày vượt 7% + 1 bước giá. Kết quả hiện tại: 0 phiên.
+
+## 7. Điểm VN30 ngày 01/02/2021
+
+- **Vấn đề:** Điểm chỉ số sai rõ ràng.
+- **Bằng chứng:**
+  - Điểm ghi 1.549,81: tăng +47,8% so với phiên trước rồi giảm −30,3% ở phiên sau.
+  - Phần % CafeF ghi kèm là +0,79%, mâu thuẫn với chính điểm số.
+  - Ngoài ra có 10 điểm chỉ số ghi "0,00".
+- **Phương án:**
+  - (a) Tính ngược điểm từ %.
+  - (b) Cách ly ô.
+- **Chọn (b):**
+  - Điểm = NaN; ngày này ghi tay trong `config/index_quarantine.csv`.
+  - `index_rejected` có 11 dòng.
+  - Lợi suất VN30 ngày 02/02/2021 tính từ 29/01 (1.048,31) đến 02/02 (1.079,70) = +2,99%.
+  - Sau khi cách ly, không còn phiên chỉ số nào có |lợi suất| > 7%.
+
+## 8. Ngày thiếu dữ liệu toàn thị trường
+
+- **Vấn đề:** Một số phiên giao dịch không có dữ liệu cổ phiếu. Lịch chung không chứa ngày đó, nên phiên kế tiếp trông như một phiên bình thường, dù lợi suất thực ra gộp 2–3 phiên.
+- **Bằng chứng:**
+  - 2025-02-03 (thứ Hai sau Tết): thiếu cả giá cổ phiếu lẫn điểm chỉ số.
+  - 2026-01-29 và 2026-01-30: chỉ số có điểm nhưng cổ phiếu không có giá.
+  - 49 vi phạm biên độ theo ref_alt rơi vào 2025-02-04 và 2026-02-02.
+- **Phương án:**
+  - (a) Coi phiên kế tiếp là phiên thường.
+  - (b) Ghi tay các ngày thiếu và đánh dấu phiên kế tiếp.
+- **Chọn (b):**
+  - Danh sách ngày nằm trong `config/missing_sessions.csv`.
+  - Phiên kế tiếp được xếp loại `sau_ngay_thieu_du_lieu`: không áp dụng trọng tài và không tính là lỗi trong phép kiểm VN30.
+  - Không điền dữ liệu cho các ngày thiếu.
+
+---
+
+## Giới hạn đã biết
+
+1. **Close nghi sai ở các ngày cụm** (chưa cách ly, chỉ liệt kê ở mục 6b của báo cáo).
+   - Các ngày 2022-01-20 (24 mã), 2022-01-21 (5 mã) và 2024-03-07 (8 mã) bị trọng tài đổi sang ref_price_cafef.
+   - Hôm đó có 261–322 mã có ref ≠ close trước, trong khi bình thường chỉ khoảng 40–70.
+   - Nghi close phiên trước (2022-01-19/20, 2024-03-06) của CafeF sai.
+2. **Sàn giao dịch chưa xác minh.**
+   - 7 mã VN30 ghi "CẦN TRA" (MCH, BCM, VIB, SHB, ACB, LPB, DGC) và 40 mã nghi chuyển sàn vẫn đang được tính là HOSE.
+   - Các phiên ở sàn cũ của chúng làm tăng số vi phạm biên độ và số sự kiện, và có thể khiến trọng tài chọn sai.
+3. **30 phiên ngoài VN30 mà cả hai nguồn đều bỏ sót** (16 trong mẫu).
+   - Lợi suất close_adj một ngày vượt 7% + 1 bước giá, trong khi giá tham chiếu ở cả hai nguồn đều không có sự kiện.
+   - Ví dụ: PDN 2023-06-15 (−47,4%), TN1 2021-07-23 (+45,6%), ABT, ASG, CAV, L10, LGC, DTT.
+   - Chưa sửa. Danh sách nằm ở mục 9 của báo cáo.
+4. **MWG 2025-07-24** (ngoài mẫu).
+   - ref_alt có sự kiện giả 10%. Trọng tài đã chọn ref_price_cafef = 69.500, nhưng giá này bằng chính close vì CafeF ghi "Thay đổi" = 0.
+   - Kết quả: lợi suất ngày đó là 0% thay vì −1,4%, và có thêm một sự kiện giả với hệ số 0,986.
+5. **Chỉ số không gồm cổ tức.** VN30INDEX và VNINDEX là chỉ số giá, nên so sánh với chiến lược (có tính cổ tức qua close_adj) sẽ thiên lệch có lợi cho chiến lược.
