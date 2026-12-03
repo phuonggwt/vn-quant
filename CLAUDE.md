@@ -27,6 +27,15 @@ Phiên bản 1 ưu tiên đúng và đơn giản: KHÔNG dùng ML, CPPI, Black-L
 - Giá điều chỉnh chứa thông tin sự kiện tương lai: chỉ dùng để tính lợi suất. Mọi đặc trưng dựa trên MỨC giá (ngưỡng giá, bước giá, trần/sàn) phải dùng giá thô.
 - Lợi suất chỉ tính bằng data.returns(); không dùng pct_change trực tiếp trên bảng rộng ở bất kỳ module nào (ngày quay lại sau tạm ngừng phải gộp cả biến động thời gian ngừng).
 
+## Hợp đồng dữ liệu (từ mốc 2 trở đi)
+- Chỉ đọc dữ liệu qua loaders.load_processed() từ data/processed/. KHÔNG đọc data/raw, KHÔNG tự tính lại giá điều chỉnh.
+- Lợi suất: chỉ dùng close_adj (data.to_wide(bars)["close_adj"], dựa trên ref_final = bars.ref_price) qua data.returns().
+- Khả năng giao dịch (trần/sàn, lô, bước giá): dùng close thô + ref_final + data.flags.
+- Vũ trụ: config/vn30_membership.csv (bảng index_membership) theo thời điểm.
+- Benchmark: index_close, VN30INDEX là chính, VNINDEX là phụ; ô bị cách ly là NaN.
+- Thêm/sửa dữ liệu: sửa file trong config/ → chạy scripts/build_processed.py → scripts/data_quality_report.py. Gặp bất thường mới → dừng, báo người dùng.
+- Giới hạn đã biết: xem docs/NHAT_KY_DU_AN.md.
+
 ## Chống look-ahead
 - Tín hiệu, tỷ trọng tính tại đóng cửa ngày t chỉ được giao dịch từ phiên t+1.
 - Ước lượng (Σ, chuẩn hóa, fit mô hình) chỉ dùng cửa sổ dữ liệu quá khứ.
