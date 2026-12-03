@@ -26,9 +26,19 @@ thì raise để bổ sung exchange_history.
 
 Chỉ số: ô điểm ≤ 0 và các ô trong config/index_quarantine.csv được cách ly (NaN, ghi index_rejected).
 
+Giá tham chiếu (bars.ref_price = ref_final, xem select_reference):
+- ref_price_cafef = close − "Thay đổi" (cột nguồn, có nhiễu); ref_alt suy từ "Giá điều chỉnh" CafeF.
+- Mặc định ref_final = ref_alt. Ở phiên HOSE (ngày thường hoặc ngày sự kiện theo ref_alt), nếu close vượt
+  biên độ tính từ ref_alt (dung sai 1 bước giá) mà nằm trong biên độ tính từ ref_price_cafef
+  → ref_final = ref_price_cafef.
+- Phiên ngay sau ngày thiếu dữ liệu toàn thị trường (config/missing_sessions.csv) không áp dụng trọng tài.
+- Sự kiện quyền mà CẢ HAI nguồn CafeF bỏ sót: ghi tay có nguồn trong config/corporate_actions_manual.csv
+  (apply_manual_actions) → ref_final = ref ghi tay hoặc (close trước − cổ tức tiền) / (1 + tỷ lệ cổ phiếu).
+  Phiên không bị cách ly. Dòng ghi tay ở phiên mà CafeF đã có sự kiện → raise (mâu thuẫn).
+- Cả hai giá gốc và nguồn được chọn (ref_source) lưu trong bars_extra.
+
 Giới hạn đã biết (xem báo cáo chất lượng dữ liệu):
-- Cột "Thay đổi" của CafeF có nhiễu nên ref_price = close − thay đổi không luôn bằng close phiên trước.
-  ref_alt (bảng bars_extra) là cách tính thay thế từ giá điều chỉnh của CafeF; chưa chọn cách chuẩn.
+- Một số close của CafeF nghi sai (ví dụ cụm ngày 2022-01-19/20, 2024-03-06): chưa cách ly, chỉ liệt kê.
 - Chỉ số VN30INDEX, VNINDEX là chỉ số GIÁ, không gồm cổ tức.
 """
 
@@ -45,6 +55,8 @@ from src.data import (
     EXCHANGES,
     INDEX_MEMBERSHIP_SCHEMA,
     DataValidationError,
+    _map_pairs,
+    price_limits,
     validate_bars,
     validate_index_membership,
     validate_listings,
@@ -57,9 +69,13 @@ CONFIG_DIR = PROJECT_ROOT / "config"
 EXCHANGE_HISTORY_PATH = CONFIG_DIR / "exchange_history.csv"
 INDEX_QUARANTINE_PATH = CONFIG_DIR / "index_quarantine.csv"
 MEMBERSHIP_PATH = CONFIG_DIR / "vn30_membership.csv"
+MISSING_SESSIONS_PATH = CONFIG_DIR / "missing_sessions.csv"
+CORPORATE_ACTIONS_PATH = CONFIG_DIR / "corporate_actions_manual.csv"
 
 EXCHANGE_HISTORY_COLUMNS = ["ticker", "exchange", "start_date", "end_date", "source"]
 INDEX_QUARANTINE_COLUMNS = ["index", "date", "reason", "source"]
+MISSING_SESSIONS_COLUMNS = ["date", "reason", "source"]
+CORPORATE_ACTIONS_COLUMNS = ["ticker", "ex_date", "cash_per_share", "stock_ratio", "ref", "source"]
 PENDING_SOURCE = "CẦN TRA"  # dòng lịch sử sàn chưa có ngày: chỉ ghi nhận, không dùng để gán sàn
 
 PRICE_UNIT = 1000  # giá CafeF tính bằng nghìn đồng
@@ -92,9 +108,22 @@ INDEX_COLUMNS = {"Mã": "code", "Ngày": "date", "Thay đổi": "change_text"}
 INDEX_NAMES = {"VN30INDEX": "VN30", "VNINDEX": "VNINDEX"}
 
 BARS_EXTRA_COLUMNS = [
-    "date", "ticker", "value_matched", "volume_put", "value_put", "close_adj_cafef", "ref_alt",
-    "is_first_hose_day",
+    "date", "ticker", "value_matched", "volume_put", "value_put", "close_adj_cafef", "ref_price_cafef",
+    "ref_alt", "ref_source", "is_first_hose_day",
 ]
+
+# Phân loại phiên khi xét biên độ (dùng chung cho select_reference và data_quality.band_violations).
+KIND_FIRST_DAY = "phien_dau_tren_HOSE"
+KIND_AFTER_SUSPENSION = "sau_tam_ngung"
+KIND_AFTER_MISSING = "sau_ngay_thieu_du_lieu"
+KIND_EVENT = "ngay_GDKHQ"
+KIND_NORMAL = "binh_thuong"
+
+# Nguồn của ref_final (bars_extra.ref_source).
+REF_SOURCE_ALT = "alt"  # ref_alt (mặc định)
+REF_SOURCE_PRICE = "price"  # ref_price_cafef: trọng tài biên độ, hoặc ref_alt trống (phiên đầu của mã)
+REF_SOURCE_NONE = "none"  # ref_price_cafef bị cách ly (phiên đầu trên HOSE) → ref_final NaN
+REF_SOURCE_MANUAL = "manual"  # sự kiện ghi tay (config/corporate_actions_manual.csv)
 REJECTED_COLUMNS = [
     "date", "ticker", "exchange", "open", "high", "low", "close", "ref_price", "volume", "reason",
 ]
@@ -378,17 +407,248 @@ def _first_hose_day(out: pd.DataFrame) -> pd.Series:
     return flag
 
 
+# ---------------------------------------------------------------------------
+# Giá tham chiếu chuẩn: ref_alt, biên độ làm trọng tài với ref_price_cafef
+# ---------------------------------------------------------------------------
+
+
+def load_missing_sessions(path=MISSING_SESSIONS_PATH) -> pd.DataFrame:
+    """Đọc danh sách ngày giao dịch thiếu dữ liệu toàn thị trường (date, reason, source); ngày YYYY-MM-DD.
+
+    Đủ cột, không ô trống, ngày hợp lệ, không trùng ngày; sai → DataValidationError.
+    """
+    df = pd.read_csv(path, dtype=str, keep_default_na=False)
+    if list(df.columns) != MISSING_SESSIONS_COLUMNS:
+        raise DataValidationError(f"missing_sessions: cột phải là {MISSING_SESSIONS_COLUMNS}, có {list(df.columns)}")
+    for col in MISSING_SESSIONS_COLUMNS:
+        df[col] = df[col].str.strip()
+        if (df[col] == "").any():
+            raise DataValidationError(f"missing_sessions: cột {col} có ô trống:\n{df[df[col] == '']}")
+    df["date"] = pd.to_datetime(df["date"], format="%Y-%m-%d")
+    _check_no_duplicates(df, ["date"], "missing_sessions")
+    return df.sort_values("date").reset_index(drop=True)
+
+
+def sessions_after_missing(dates: pd.Series, missing_dates) -> pd.Series:
+    """True ở các dòng có ngày là phiên có dữ liệu đầu tiên sau một ngày thiếu dữ liệu toàn thị trường.
+
+    Ngày thiếu mà lại có dòng trong `dates` → DataValidationError (file missing_sessions mâu thuẫn dữ liệu).
+    """
+    missing = pd.DatetimeIndex(missing_dates).unique()
+    calendar = pd.DatetimeIndex(np.sort(dates.unique()))
+    present = missing.intersection(calendar)
+    if len(present):
+        raise DataValidationError(f"missing_sessions: ngày ghi là thiếu nhưng có dữ liệu: {list(present.date)}")
+    nxt = [calendar[calendar > d].min() for d in missing if (calendar > d).any()]
+    return dates.isin(nxt)
+
+
+def _ticks(prices: pd.Series, exchanges: pd.Series, cfg: dict) -> pd.Series:
+    """Bước giá của từng mức giá (tính trên các cặp (giá, sàn) duy nhất)."""
+    return _map_pairs(prices, exchanges, lambda p, ex: tick_size(float(p), ex, cfg)).astype("float64")
+
+
+def outside_band(bars: pd.DataFrame, ref: pd.Series, cfg: dict, tol_ticks: int = 1) -> pd.Series:
+    """True khi close nằm ngoài [sàn − tol bước giá, trần + tol bước giá] tính từ `ref`.
+
+    Trần/sàn theo data.price_limits (biên độ của sàn, làm tròn bước giá). Dòng ref trống hoặc sàn không
+    có biên độ trong cấu hình (OTHER) → False.
+    """
+    out = pd.Series(False, index=bars.index)
+    ok = ref.notna() & bars["exchange"].isin(list(cfg["price_limit"]))
+    if not ok.any():
+        return out
+    b, r = bars[ok], ref[ok]
+    limits = _map_pairs(r, b["exchange"], lambda p, ex: price_limits(float(p), ex, cfg))
+    floor = pd.Series([lim[0] for lim in limits], index=b.index, dtype="float64")
+    ceiling = pd.Series([lim[1] for lim in limits], index=b.index, dtype="float64")
+    t_up = _ticks(ceiling, b["exchange"], cfg)
+    t_down = _ticks(floor, b["exchange"], cfg)
+    out[ok] = (b["close"] > ceiling + tol_ticks * t_up) | (b["close"] < floor - tol_ticks * t_down)
+    return out
+
+
+def session_kind(
+    bars: pd.DataFrame, ref: pd.Series, first_day: pd.Series, cfg: dict, missing_dates=None
+) -> pd.Series:
+    """Phân loại từng phiên khi xét biên độ theo giá tham chiếu `ref` (ưu tiên theo thứ tự):
+
+    - KIND_FIRST_DAY: first_day True (biên độ thật ngày đầu trên HOSE khác ±7%);
+    - KIND_AFTER_SUSPENSION: phiên trước của mã cách hơn 1 phiên trên lịch chung của `bars`;
+    - KIND_AFTER_MISSING: phiên có dữ liệu đầu tiên sau ngày trong `missing_dates` (lịch chung không
+      thấy ngày thiếu nên close trước thật ra cách nhiều phiên);
+    - KIND_EVENT: |ref − close trước| > 0,5 bước giá của close trước (ngày có sự kiện theo `ref`);
+    - KIND_NORMAL: còn lại (kể cả phiên đầu của mã trong dữ liệu, ref trống).
+    """
+    calendar = pd.DatetimeIndex(np.sort(bars["date"].unique()))
+    s = bars.assign(_pos=calendar.get_indexer(bars["date"])).sort_values(["ticker", "date"])
+    g = s.groupby("ticker")
+    prev_pos = g["_pos"].shift(1).reindex(bars.index)
+    prev_close = g["close"].shift(1).reindex(bars.index)
+    gap = s["_pos"].reindex(bars.index) - prev_pos
+
+    has_prev = prev_close.notna() & ref.notna()
+    tick_prev = pd.Series(np.nan, index=bars.index)
+    if has_prev.any():
+        tick_prev[has_prev] = _ticks(prev_close[has_prev], bars.loc[has_prev, "exchange"], cfg)
+    is_event = has_prev & ((ref - prev_close).abs() > 0.5 * tick_prev)
+    after_missing = (
+        sessions_after_missing(bars["date"], missing_dates) if missing_dates is not None
+        else pd.Series(False, index=bars.index)
+    )
+    kind = np.select(
+        [first_day.astype(bool), prev_close.notna() & (gap > 1), after_missing, is_event],
+        [KIND_FIRST_DAY, KIND_AFTER_SUSPENSION, KIND_AFTER_MISSING, KIND_EVENT],
+        default=KIND_NORMAL,
+    )
+    return pd.Series(kind, index=bars.index)
+
+
+def select_reference(
+    bars: pd.DataFrame,
+    ref_alt: pd.Series,
+    first_day: pd.Series,
+    missing_dates=None,
+    cfg: dict | None = None,
+    tol_ticks: int = 1,
+) -> tuple[pd.Series, pd.Series]:
+    """Chọn giá tham chiếu chuẩn ref_final; bars.ref_price ở đầu vào là ref_price_cafef (close − thay đổi).
+
+    - Mặc định ref_final = ref_alt (nguồn "alt").
+    - Trọng tài: phiên HOSE, session_kind theo ref_alt là KIND_NORMAL hoặc KIND_EVENT (không phải phiên
+      đầu trên HOSE, sau tạm ngừng, sau ngày thiếu dữ liệu), close vượt biên độ theo ref_alt (dung sai
+      `tol_ticks`) mà KHÔNG vượt theo ref_price_cafef → ref_final = ref_price_cafef ("price").
+      Ngày sự kiện theo ref_alt cũng xét: "Giá điều chỉnh" CafeF có lúc đổi tỷ lệ mà không có sự kiện
+      thật, hoặc đặt sự kiện lệch ngày. Cả hai cùng vượt → giữ ref_alt.
+    - ref_alt trống (phiên đầu của mã trong dữ liệu) → ref_price_cafef ("price").
+    - ref_price_cafef trống (bị cách ly ở phiên đầu trên HOSE) → NaN ("none"), không lấy ref_alt.
+    Trả (ref_final, ref_source), cùng index với bars. Không sửa đầu vào.
+    """
+    cfg = load_market_config() if cfg is None else cfg
+    ref_cafef = bars["ref_price"]
+    final = ref_alt.astype("float64").copy()
+    source = pd.Series(REF_SOURCE_ALT, index=bars.index, dtype="object")
+
+    no_alt = ref_alt.isna()
+    final[no_alt] = ref_cafef[no_alt]
+    source[no_alt] = REF_SOURCE_PRICE
+
+    kind = session_kind(bars, ref_alt, first_day, cfg, missing_dates)
+    check = (
+        (bars["exchange"] == EXCHANGE) & kind.isin([KIND_NORMAL, KIND_EVENT]) & ref_alt.notna() & ref_cafef.notna()
+    )
+    switch = check & outside_band(bars, ref_alt, cfg, tol_ticks) & ~outside_band(bars, ref_cafef, cfg, tol_ticks)
+    final[switch] = ref_cafef[switch]
+    source[switch] = REF_SOURCE_PRICE
+
+    none = ref_cafef.isna()
+    final[none] = np.nan
+    source[none] = REF_SOURCE_NONE
+    return final, source
+
+
+def load_corporate_actions(path=CORPORATE_ACTIONS_PATH) -> pd.DataFrame:
+    """Đọc sự kiện quyền ghi tay (ticker, ex_date, cash_per_share, stock_ratio, ref, source).
+
+    Mỗi dòng cho ĐÚNG MỘT trong hai cách: `ref` (giá tham chiếu ngày GDKHQ, đồng) hoặc cash_per_share
+    (cổ tức tiền, đồng/cp) và/hoặc stock_ratio (tỷ lệ cổ phiếu, 0,5 = 2:1); ô trống trong cặp này = 0.
+    Kiểm tra: đủ cột, ticker/ex_date/source không trống, ngày YYYY-MM-DD, số ≥ 0, ref > 0, sự kiện tiền/cổ
+    phiếu phải khác 0, không trùng (ticker, ex_date). Sai → DataValidationError.
+    """
+    df = pd.read_csv(path, dtype=str, keep_default_na=False)
+    if list(df.columns) != CORPORATE_ACTIONS_COLUMNS:
+        raise DataValidationError(
+            f"corporate_actions_manual: cột phải là {CORPORATE_ACTIONS_COLUMNS}, có {list(df.columns)}")
+    for col in CORPORATE_ACTIONS_COLUMNS:
+        df[col] = df[col].str.strip()
+    for col in ("ticker", "ex_date", "source"):
+        if (df[col] == "").any():
+            raise DataValidationError(f"corporate_actions_manual: cột {col} có ô trống:\n{df[df[col] == '']}")
+    df["ex_date"] = pd.to_datetime(df["ex_date"], format="%Y-%m-%d")
+    for col in ("cash_per_share", "stock_ratio", "ref"):
+        df[col] = pd.to_numeric(df[col].where(df[col] != ""), errors="raise").astype("float64")
+        if (df[col] < 0).any():
+            raise DataValidationError(f"corporate_actions_manual: {col} âm:\n{df[df[col] < 0]}")
+    has_ref = df["ref"].notna()
+    has_ratio = df["cash_per_share"].notna() | df["stock_ratio"].notna()
+    if (has_ref == has_ratio).any():
+        raise DataValidationError(
+            "corporate_actions_manual: mỗi dòng ghi ref HOẶC (cash_per_share, stock_ratio), không cả hai, "
+            f"không bỏ trống cả hai:\n{df[has_ref == has_ratio]}")
+    if (has_ref & (df["ref"] <= 0)).any():
+        raise DataValidationError(f"corporate_actions_manual: ref phải > 0:\n{df[has_ref & (df['ref'] <= 0)]}")
+    df.loc[has_ratio, ["cash_per_share", "stock_ratio"]] = df.loc[
+        has_ratio, ["cash_per_share", "stock_ratio"]].fillna(0.0)  # trong cặp tiền/cổ phiếu: ô trống = không có
+    zero = has_ratio & (df["cash_per_share"] == 0) & (df["stock_ratio"] == 0)
+    if zero.any():
+        raise DataValidationError(f"corporate_actions_manual: sự kiện bằng 0:\n{df[zero]}")
+    _check_no_duplicates(df, ["ticker", "ex_date"], "corporate_actions_manual")
+    return df.sort_values(["ex_date", "ticker"]).reset_index(drop=True)
+
+
+def apply_manual_actions(
+    bars: pd.DataFrame,
+    ref_alt: pd.Series,
+    ref_final: pd.Series,
+    ref_source: pd.Series,
+    actions: pd.DataFrame | None,
+    cfg: dict | None = None,
+) -> tuple[pd.Series, pd.Series]:
+    """Áp sự kiện quyền ghi tay vào ref_final; bars.ref_price ở đầu vào là ref_price_cafef.
+
+    Chỉ dùng khi CẢ HAI nguồn CafeF bỏ sót: ở phiên đó |ref_price_cafef − close trước| và
+    |ref_alt − close trước| đều ≤ 0,5 bước giá. Ngược lại (CafeF đã có sự kiện), không có phiên
+    (ticker, ex_date), hoặc không có phiên trước → DataValidationError.
+    ref = cột ref nếu có, ngược lại (close trước − cash_per_share) / (1 + stock_ratio) làm tròn bước giá.
+    Trả (ref_final, ref_source) mới; nguồn "manual". Không sửa đầu vào.
+    """
+    final, source = ref_final.copy(), ref_source.copy()
+    if actions is None or len(actions) == 0:
+        return final, source
+    cfg = load_market_config() if cfg is None else cfg
+    prev_close = bars.sort_values(["ticker", "date"]).groupby("ticker")["close"].shift(1).reindex(bars.index)
+    for a in actions.itertuples(index=False):
+        hit = bars.index[(bars["ticker"] == a.ticker) & (bars["date"] == a.ex_date)]
+        if len(hit) != 1:
+            raise DataValidationError(
+                f"corporate_actions_manual: không có phiên {a.ticker} ngày {a.ex_date.date()} trong dữ liệu giá.")
+        i = hit[0]
+        prev, ex = prev_close[i], bars.at[i, "exchange"]
+        if pd.isna(prev):
+            raise DataValidationError(
+                f"corporate_actions_manual: {a.ticker} {a.ex_date.date()} là phiên đầu của mã, không có close trước.")
+        half_tick = 0.5 * tick_size(float(prev), ex, cfg)
+        cafef, alt = bars.at[i, "ref_price"], ref_alt[i]
+        if not (abs(cafef - prev) <= half_tick and abs(alt - prev) <= half_tick):  # NaN → mâu thuẫn
+            raise DataValidationError(
+                f"corporate_actions_manual: {a.ticker} {a.ex_date.date()} — CafeF đã có sự kiện hoặc thiếu ref "
+                f"(close trước {prev:,.0f}, ref_price_cafef {cafef}, ref_alt {alt}); dòng ghi tay chỉ dùng khi "
+                "cả hai nguồn bỏ sót. Kiểm tra lại.")
+        ref = a.ref if pd.notna(a.ref) else _round_to_tick(
+            (prev - a.cash_per_share) / (1.0 + a.stock_ratio), ex, cfg)
+        final[i] = ref
+        source[i] = REF_SOURCE_MANUAL
+    return final, source
+
+
 def read_cafef_prices(
-    paths, cfg: dict | None = None, exchange_history: pd.DataFrame | None = None
+    paths,
+    cfg: dict | None = None,
+    exchange_history: pd.DataFrame | None = None,
+    missing_sessions: pd.DataFrame | None = None,
+    manual_actions: pd.DataFrame | None = None,
 ) -> dict[str, pd.DataFrame]:
     """Đọc các file giá CafeF (mỗi file một năm) và trả dict các bảng:
 
-    - bars: đúng schema BARS_SCHEMA, qua validate_bars. Giá thô đơn vị đồng; ref_price = close − thay đổi;
-      volume = khối lượng KHỚP LỆNH (không cộng thỏa thuận); exchange theo exchange_history
-      (load_exchange_history; None = mọi phiên HOSE); sắp (date, ticker).
+    - bars: đúng schema BARS_SCHEMA, qua validate_bars. Giá thô đơn vị đồng; ref_price = ref_final
+      (select_reference); volume = khối lượng KHỚP LỆNH (không cộng thỏa thuận); exchange theo
+      exchange_history (load_exchange_history; None = mọi phiên HOSE); sắp (date, ticker).
     - bars_extra: (date, ticker) value_matched (đồng, chỉ khớp lệnh), volume_put, value_put (thỏa thuận),
-      close_adj_cafef (giá điều chỉnh CafeF, đồng), ref_alt (xem compute_ref_alt),
+      close_adj_cafef (giá điều chỉnh CafeF, đồng), ref_price_cafef (close − thay đổi, NaN nếu bị cách
+      ly), ref_alt (xem compute_ref_alt), ref_source (nguồn của ref_final: alt / price / none / manual),
       is_first_hose_day (phiên đầu trên HOSE, sau ngày đầu dữ liệu).
+      missing_sessions (load_missing_sessions; None = không có ngày thiếu) dùng cho trọng tài biên độ;
+      manual_actions (load_corporate_actions; None = không có) áp sau trọng tài (apply_manual_actions).
     - bars_rejected: các dòng có ô bị cách ly (giá trị gốc, đồng) và lý do.
     - files: tóm tắt từng file (khoảng ngày theo tên, ngày đầu/cuối thực tế, số dòng, phiên, mã).
     """
@@ -442,6 +702,12 @@ def read_cafef_prices(
         cfg,
     )
     extra["is_first_hose_day"] = _first_hose_day(out)
+    extra["ref_price_cafef"] = out["ref_price"]
+    missing_dates = None if missing_sessions is None else missing_sessions["date"]
+    ref_final, ref_source = select_reference(out, extra["ref_alt"], extra["is_first_hose_day"], missing_dates, cfg)
+    out["ref_price"], extra["ref_source"] = apply_manual_actions(
+        out, extra["ref_alt"], ref_final, ref_source, manual_actions, cfg
+    )
 
     bars = out[list(BARS_SCHEMA)].reset_index(drop=True)
     validate_bars(bars)
