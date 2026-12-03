@@ -1,0 +1,4 @@
+date,reason,source
+2025-02-03,"Phiên thứ Hai sau Tết Ất Tỵ: CafeF thiếu cả giá cổ phiếu lẫn điểm chỉ số","Kiểm tra tay mốc 1b: lịch cổ phiếu và chỉ số cùng thiếu ngày này"
+2026-01-29,"CafeF thiếu giá cổ phiếu toàn thị trường (chỉ số vẫn có điểm)","reports/data_quality/calendar_diff.csv: chi_so_co_co_phieu_khong"
+2026-01-30,"CafeF thiếu giá cổ phiếu toàn thị trường (chỉ số vẫn có điểm)","reports/data_quality/calendar_diff.csv: chi_so_co_co_phieu_khong"
