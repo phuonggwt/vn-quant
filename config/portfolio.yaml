@@ -1,0 +1,13 @@
+# Tham số phân bổ danh mục mốc 4. CỐ ĐỊNH theo thiết kế ban đầu, không tối ưu để tăng Sharpe/giảm vol.
+max_weight: 0.10           # trần tỷ trọng mỗi mã (giống quy tắc giới hạn tỷ trọng của rổ VN30)
+momentum_top_n: 15         # vũ trụ "momentum": 15 mã có z-score momentum cao nhất trong rổ
+long_only: true            # chỉ mua; tổng tỷ trọng = 1 (không giữ tiền mặt ở tầng 4)
+risk_method: ledoit_wolf   # Σ dùng cho tầng 4 (quyết định mốc 3)
+methods: [equal_weight, inverse_vol, erc, hrp]
+universes: [core, momentum]
+
+# Tham số số học (độ chính xác của bộ giải), không phải tham số chiến lược.
+solver:
+  erc_tol: 1.0e-10         # hội tụ khi max |RC_i / tổng RC − 1/n| < erc_tol
+  erc_max_iter: 10000      # số vòng tọa độ tối đa; chưa hội tụ → báo lỗi
+  cap_tol: 1.0e-12         # sai số cho phép khi kiểm tra trần tỷ trọng
