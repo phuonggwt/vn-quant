@@ -232,3 +232,63 @@ Tham số cố định trong `config/risk.yaml`: cửa sổ 252 phiên, tối th
 4. **Danh mục phương sai tối thiểu** (chỉ để đánh giá Σ) không có trần tỷ trọng.
 
 Ngoài ra: Ledoit–Wolf tự viết vì `sklearn.covariance.LedoitWolf` co về đơn vị nhân hệ số, không phải tương quan không đổi; test khớp với bản tính tay theo công thức bài báo. Vol thực hiện mỗi tháng chỉ từ ~20 lợi suất ngày nên bias ratio TB hơi < 1 ngay cả khi dự báo đúng.
+
+---
+
+## Mốc 4: phân bổ danh mục
+
+Code: `src/portfolio.py`, báo cáo `reports/portfolio.md` + `reports/portfolio/*.csv` (`scripts/portfolio_report.py`, experiment `m4_portfolio`).
+Trong mẫu: tỷ trọng tại 47 phiên cuối tháng (01/2021 → 11/2024), nắm giữ tháng sau (02/2021 → 12/2024), rổ VN30 theo thời điểm, Σ Ledoit–Wolf của mốc 3.
+
+### Tham số cố định (`config/portfolio.yaml`, không tối ưu)
+
+- Trần 10%/mã (giống quy tắc giới hạn tỷ trọng của rổ VN30), long-only, tổng tỷ trọng = 1.
+- Hai vũ trụ: **core** = cả rổ VN30 hôm đó; **momentum** = 15 mã z-score momentum 12-1 cao nhất (hòa → theo tên mã).
+- Bốn cách chia: chia đều; nghịch đảo vol (w ∝ 1/σ_i); ERC (thuật toán tọa độ vòng, hội tụ khi max |RC_i − 1/n| < 1e-10, không hội tụ → dừng); HRP (López de Prado 2016).
+
+### Giả định (người dùng xác nhận 2026-12-05)
+
+1. **Trần áp sau khi chia**, kể cả ERC/HRP: phần vượt chia lại tỷ lệ cho các mã chưa chạm trần, lặp đến khi thỏa. Khi trần ràng buộc, ERC không còn đóng góp rủi ro bằng nhau chính xác; chẩn đoán RC là sau trần.
+2. **HRP dùng trực tiếp d = √((1−ρ)/2)** cho single linkage (không thêm bước khoảng cách Euclid trên các cột của d như bài báo gốc).
+3. **Σ của vũ trụ momentum là khối con của Σ cả rổ VN30** (δ, r̄ chung), không ước lượng lại trên 15 mã.
+4. **Kỳ nắm giữ theo quy ước mốc 2/3** (close phiên đầu → close phiên cuối tháng sau): lợi suất phiên đầu mỗi tháng bị bỏ qua, nên vòng quay và lợi suất tích lũy hơi lệch so với thực tế. Ô thiếu trong kỳ → lợi suất 0. Vòng quay tính với tỷ trọng cũ đã trôi theo lợi suất kỳ nắm giữ; tháng đầu không tính.
+5. **VN30INDEX tháng 02/2021 tính từ close 29/01** vì điểm 01/02/2021 đã bị cách ly (mục 7).
+
+Mã trong rổ thiếu dữ liệu Σ hoặc thiếu tín hiệu → tỷ trọng 0, ghi trong `selection.csv`. Trong mẫu: 0 trường hợp.
+
+### Chẩn đoán (TB theo tháng)
+
+| Vũ trụ | Cách chia | n hiệu dụng | Vol dự báo | RC max / min | Số tháng trần ràng buộc | Vòng quay TB/tháng | Vòng quay năm hóa |
+|---|---|---|---|---|---|---|---|
+| Core | Chia đều | 30,0 | 21,46% | 5,31% / 1,48% | 0/47 | 3,37% | 40% |
+| Core | Nghịch đảo vol | 28,9 | 20,44% | 4,01% / 2,02% | 0/47 | 3,76% | 45% |
+| Core | ERC | 27,3 | 19,72% | 3,33% / 3,33% | 0/47 | 4,05% | 49% |
+| Core | HRP | 22,1 | 18,45% | 6,06% / 1,93% | 14/47 | 6,92% | 83% |
+| Momentum | Chia đều | 15,0 | 22,80% | 10,00% / 3,44% | 0/47 | 13,91% | 167% |
+| Momentum | Nghịch đảo vol | 14,5 | 21,83% | 7,70% / 4,64% | 5/47 | 14,69% | 176% |
+| Momentum | ERC | 14,2 | 21,45% | 6,76% / 5,76% | 38/47 | 15,20% | 182% |
+| Momentum | HRP | 13,4 | 20,95% | 8,90% / 4,58% | 46/47 | 16,79% | 202% |
+
+- Momentum: TB 1,8 mã mới mỗi tháng (min 0, max 5) → vòng quay gấp ~4 lần core.
+
+### Lợi suất tháng GỘP — CHƯA PHẢI KẾT QUẢ BACKTEST
+
+**Chưa phí, chưa thuế, chưa luật giao dịch VN (lô, trần/sàn, T+2, ADV). Chỉ để kiểm tra hợp lý; số chính thức ở mốc 6.**
+
+| Danh mục | TB/tháng | Độ lệch chuẩn/tháng | Vol năm hóa | Tích lũy | Tháng xấu nhất | Tháng tốt nhất |
+|---|---|---|---|---|---|---|
+| Core · Chia đều | 0,53% | 5,38% | 18,64% | 20,2% | −11,50% | 12,39% |
+| Core · Nghịch đảo vol | 0,49% | 5,13% | 17,77% | 18,3% | −11,11% | 12,04% |
+| Core · ERC | 0,40% | 5,03% | 17,42% | 13,9% | −10,76% | 10,91% |
+| Core · HRP | 0,28% | 4,81% | 16,66% | 8,2% | −9,97% | 10,20% |
+| Momentum · Chia đều | 0,92% | 5,92% | 20,50% | 42,1% | −9,83% | 18,69% |
+| Momentum · Nghịch đảo vol | 0,90% | 5,71% | 19,79% | 41,8% | −9,69% | 18,07% |
+| Momentum · ERC | 0,84% | 5,69% | 19,71% | 38,1% | −9,56% | 17,48% |
+| Momentum · HRP | 0,85% | 5,52% | 19,11% | 39,2% | −9,48% | 16,17% |
+| VN30INDEX (chỉ số giá, không gồm cổ tức) | 0,52% | 5,32% | 18,43% | 19,6% | −11,26% | 11,95% |
+
+### Nhận xét
+
+- Các phép kiểm hợp lý đều đạt: core chia đều gần VN30INDEX, ERC core có đóng góp rủi ro đúng 1/30, vol dự báo giảm dần từ chia đều → HRP như kỳ vọng.
+- Vòng quay của momentum cao (~170–200%/năm): chênh lệch lợi suất gộp so với core phải được kiểm lại sau phí và thuế ở mốc 6.
+- Chỉ 47 tháng; không chọn cách chia hay tham số dựa trên lợi suất gộp ở đây.
