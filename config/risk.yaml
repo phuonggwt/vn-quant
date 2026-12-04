@@ -1,0 +1,12 @@
+# Tham số mô hình rủi ro mốc 3. CỐ ĐỊNH theo thiết kế ban đầu, không tối ưu để tăng Sharpe/giảm vol.
+# Đơn vị: số phiên giao dịch trên lịch chung (ngày có dữ liệu bars).
+window: 252            # cửa sổ lợi suất ngày: phiên t−251 … t (gồm t)
+min_obs: 200           # số lợi suất hợp lệ tối thiểu trong cửa sổ; ít hơn → loại mã khỏi Σ tháng đó
+ewma_lambda: 0.94      # hệ số suy giảm EWMA (RiskMetrics), trên cùng cửa sổ 252 phiên
+annualization: 252     # Σ năm hóa = Σ ngày × 252
+universe_index: VN30   # rổ theo thời điểm (config/vn30_membership.csv)
+
+evaluation:
+  n_random: 100              # số danh mục ngẫu nhiên long-only mỗi tháng (Dirichlet(1,…,1))
+  seed: 20210201             # seed cố định cho danh mục ngẫu nhiên
+  missing_report_days: 20    # liệt kê (mã, tháng) thiếu hơn số ngày này trong cửa sổ
