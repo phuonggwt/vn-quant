@@ -169,6 +169,37 @@ Nguyên tắc chung:
 
 ---
 
+## Mốc 2: tín hiệu
+
+Code: `src/signals.py`, đánh giá trong `src/evaluation.py`, báo cáo `reports/signals.md` (`scripts/signal_report.py`, experiment `m2_signal_ic`).
+Đánh giá trong mẫu: tín hiệu tại 47 phiên cuối tháng (01/2021 → 11/2024), lợi suất tháng sau từ close phiên đầu đến close phiên cuối (02/2021 → 12/2024), rổ VN30 theo thời điểm (30 mã/tháng).
+
+### Tham số cố định (`config/signals.yaml`, không tối ưu)
+
+- **Momentum 12-1:** lợi suất tích lũy từ phiên t−252 đến t−21 (bỏ ~1 tháng gần nhất).
+- **Low-vol:** −(độ lệch chuẩn lợi suất ngày 252 phiên, ddof = 1).
+- Tối thiểu 200 lợi suất hợp lệ trong cửa sổ, thiếu → NaN.
+- Lợi suất từ close_adj (gồm cổ tức) qua `data.returns`; tín hiệu chuẩn hóa hạng → z-score trong rổ.
+- IC = tương quan hạng Spearman mỗi tháng, cần ≥ 10 mã; chia 3 nhóm hạng (tercile).
+
+### Kết quả IC (theo tháng, không năm hóa)
+
+| Tín hiệu | IC TB | Độ lệch chuẩn | IC-IR | t-stat | % tháng IC > 0 | Chênh lệch nhóm 3 − 1 / tháng (t) |
+|---|---|---|---|---|---|---|
+| Momentum 12-1 | 0,047 | 0,313 | 0,15 | 1,03 | 51,1% | 1,15% (1,33) |
+| Low-vol (−σ 252 phiên) | −0,010 | 0,285 | −0,03 | −0,23 | 51,1% | −0,47% (−0,62) |
+| Phụ: lợi suất tháng vừa qua (không phải tín hiệu) | 0,017 | 0,256 | 0,07 | 0,46 | 51,1% | — |
+
+- Tương quan hạng cắt ngang giữa momentum và low-vol: TB −0,12 (min −0,69, max 0,59).
+- Lợi suất tháng vừa qua có IC ≈ 0: không thấy rõ đảo chiều hay tiếp diễn ngắn hạn.
+
+### Kết luận
+
+Momentum dương nhưng chưa có ý nghĩa thống kê, low-vol không dự báo được trên VN30 2021–2024; không tối ưu lại tham số.
+Chỉ có 47 tháng nên t-stat chỉ mang tính tham khảo.
+
+---
+
 ## Mốc 3: mô hình rủi ro Σ
 
 Code: `src/risk_model.py`, đánh giá trong `src/evaluation.py`, báo cáo `reports/risk.md` (`scripts/risk_report.py`).
