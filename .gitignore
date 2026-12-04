@@ -3,4 +3,6 @@ data/
 __pycache__/
 .ipynb_checkpoints/
 logs/*.csv
+# Nhật ký mọi lần chạy backtest/đánh giá: phải commit (mốc 7 đếm số lần thử cho Deflated Sharpe).
+!logs/experiments.csv
 .vscode/
