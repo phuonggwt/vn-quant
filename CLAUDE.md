@@ -14,7 +14,9 @@ Phiên bản 1 ưu tiên đúng và đơn giản: KHÔNG dùng ML, CPPI, Black-L
 ## Cấu trúc
 - src/data.py (tầng 1) · src/signals.py (2) · src/risk_model.py (3) · src/portfolio.py (4)
 - src/risk_control.py (5) · src/backtest.py (6) · src/metrics.py (7)
-- config/market.yaml: luật giao dịch · tests/: pytest · notebooks/: khám phá
+- src/evaluation.py: đánh giá tín hiệu (lợi suất tháng sau, IC Spearman, nhóm hạng)
+- config/market.yaml: luật giao dịch · config/signals.yaml: tham số tín hiệu (cố định, không tối ưu)
+- tests/: pytest · notebooks/: khám phá
 - logs/experiments.csv: nhật ký mọi lần chạy backtest
 
 ## Dữ liệu
