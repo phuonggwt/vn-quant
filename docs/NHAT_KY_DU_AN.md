@@ -1,6 +1,6 @@
-# Nhật ký dự án vn-quant — Mốc 1 (dữ liệu)
+# Nhật ký dự án vn-quant
 
-Ghi lại các quyết định xử lý dữ liệu CafeF ở mốc 1. Số liệu lấy từ `reports/data_quality.md`.
+Mốc 1 (dữ liệu): ghi lại các quyết định xử lý dữ liệu CafeF ở mốc 1. Số liệu lấy từ `reports/data_quality.md`.
 Nguồn: 7 file giá HOSE (2020-01-02 → 2026-11-27; 460 mã, 1.719 phiên, 690.568 dòng) và 14 file chỉ số VN30/VNINDEX.
 Giai đoạn trong mẫu: 2021-02-01 → 2024-12-31.
 
@@ -166,3 +166,38 @@ Nguyên tắc chung:
    - ref_alt có sự kiện giả 10%. Trọng tài đã chọn ref_price_cafef = 69.500, nhưng giá này bằng chính close vì CafeF ghi "Thay đổi" = 0.
    - Kết quả: lợi suất ngày đó là 0% thay vì −1,4%, và có thêm một sự kiện giả với hệ số 0,986.
 5. **Chỉ số không gồm cổ tức.** VN30INDEX và VNINDEX là chỉ số giá, nên so sánh với chiến lược (có tính cổ tức qua close_adj) sẽ thiên lệch có lợi cho chiến lược.
+
+---
+
+## Mốc 3: mô hình rủi ro Σ
+
+Code: `src/risk_model.py`, đánh giá trong `src/evaluation.py`, báo cáo `reports/risk.md` (`scripts/risk_report.py`).
+Tham số cố định trong `config/risk.yaml`: cửa sổ 252 phiên, tối thiểu 200 lợi suất hợp lệ, EWMA λ = 0,94, năm hóa × 252.
+Đánh giá trong mẫu: Σ tại 47 phiên cuối tháng (01/2021 → 11/2024), dự báo vol tháng sau (02/2021 → 12/2024), rổ VN30 theo thời điểm.
+
+### Quyết định (người dùng xác nhận 2026-12-05)
+
+- **Tầng 4 (phân bổ: chia đều / ERC / HRP) dùng Σ Ledoit–Wolf** (co về tương quan không đổi, Ledoit & Wolf 2004).
+  - Số điều kiện TB 65, so với 114 (mẫu) và 630 (EWMA).
+  - Danh mục phương sai tối thiểu long-only có vol thực hiện thấp nhất (14,20%) và dự báo chỉ hơi cao (bias ratio 0,945).
+  - Hệ số co δ: TB 0,275, trong khoảng 0,16–0,41.
+- **Tầng 5 (nhắm mục tiêu biến động) dùng EWMA để ước lượng mức rủi ro danh mục.**
+  - Với danh mục không tối ưu trên chính Σ (chia đều, ngẫu nhiên), bias ratio ≈ 1,00; QLIKE và MSE thấp nhất trong 3 cách.
+  - Chỉ dùng EWMA để đo vol của danh mục do tầng 4 chọn, không dùng để tối ưu tỷ trọng: ở danh mục phương sai tối thiểu, EWMA dự báo 10,97% nhưng vol thực hiện 14,88% (bias ratio 1,48), tức là tối ưu hóa khai thác nhiễu của EWMA.
+
+**Bias ratio TB** (vol thực hiện / vol dự báo, lý tưởng ≈ 1; TB 47 tháng):
+
+| Cách | Chia đều | 100 danh mục ngẫu nhiên | Phương sai tối thiểu | Vol thực hiện phương sai tối thiểu |
+|---|---|---|---|---|
+| Mẫu | 0,870 | 0,874 | 1,006 | 14,28% |
+| Ledoit–Wolf (tương quan không đổi) | 0,873 | 0,876 | 0,945 | 14,20% |
+| EWMA λ = 0,94 | 0,999 | 1,000 | 1,482 | 14,88% |
+
+### Giả định (đã xác nhận 2026-12-05)
+
+1. **Ô thiếu:** mã có < 200 lợi suất hợp lệ trong cửa sổ bị loại khỏi Σ tháng đó. Mã được giữ: trừ TB của mã trên ngày có dữ liệu rồi điền 0; cả 3 cách dùng chung ma trận này nên Σ luôn nửa xác định dương. Trong mẫu: không mã nào bị loại; 56/1.410 (mã, tháng) có ô thiếu, tối đa 5 ngày.
+2. **EWMA trừ TB mẫu**, không giả định TB = 0 như RiskMetrics, để dùng chung ma trận với 2 cách kia.
+3. **Vol thực hiện:** tỷ trọng cố định trong tháng; ô thiếu trong tháng sau (tạm ngừng, hủy niêm yết) tính lợi suất 0.
+4. **Danh mục phương sai tối thiểu** (chỉ để đánh giá Σ) không có trần tỷ trọng.
+
+Ngoài ra: Ledoit–Wolf tự viết vì `sklearn.covariance.LedoitWolf` co về đơn vị nhân hệ số, không phải tương quan không đổi; test khớp với bản tính tay theo công thức bài báo. Vol thực hiện mỗi tháng chỉ từ ~20 lợi suất ngày nên bias ratio TB hơi < 1 ngay cả khi dự báo đúng.
