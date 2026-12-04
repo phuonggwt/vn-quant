@@ -1,0 +1,13 @@
+# Tham số tín hiệu mốc 2. CỐ ĐỊNH theo thiết kế ban đầu, không tối ưu để tăng IC/Sharpe.
+# Đơn vị: số phiên giao dịch trên lịch chung (ngày có dữ liệu bars).
+momentum:
+  lookback: 252        # lợi suất tích lũy từ t−252 ...
+  skip: 21             # ... đến t−21 phiên (bỏ ~1 tháng gần nhất)
+low_vol:
+  window: 252          # độ lệch chuẩn lợi suất ngày (ddof=1, không năm hóa), lấy dấu âm
+min_obs: 200           # số lợi suất ngày hợp lệ tối thiểu trong cửa sổ của tín hiệu; thiếu → NaN
+universe_index: VN30   # rổ theo thời điểm (config/vn30_membership.csv)
+
+evaluation:
+  min_names: 10        # tháng có ít hơn số mã này đủ dữ liệu → IC NaN
+  n_groups: 3          # chia nhóm theo hạng tín hiệu (tercile)
