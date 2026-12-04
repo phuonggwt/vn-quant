@@ -1,12 +1,16 @@
-"""Đánh giá tín hiệu: lợi suất tương lai, IC (Spearman), lợi suất theo nhóm hạng.
+"""Đánh giá tín hiệu (IC Spearman, nhóm hạng) và đánh giá dự báo rủi ro (mốc 3).
 
 Quy ước: tín hiệu tính tại phiên cuối tháng t (tháng m), vào lệnh từ phiên đầu tháng m+1. Lợi suất tương lai
 là lợi suất từ close phiên ĐẦU tiên đến close phiên CUỐI của tháng m+1 (bỏ biến động từ t đến phiên đầu tháng
 sau). Lợi suất ngày chỉ lấy qua data.returns(). Các bảng tín hiệu / lợi suất: index = ngày tín hiệu, cột = mã.
+
+Dự báo rủi ro dùng cùng quy ước: Σ tại cuối tháng t dự báo vol của các lợi suất ngày ở phiên thứ 2 … cuối
+tháng m+1.
 """
 
 import numpy as np
 import pandas as pd
+from scipy.optimize import minimize
 
 from src.data import returns
 
@@ -144,3 +148,139 @@ def rank_corr_summary(corr: pd.Series) -> dict:
     """Trung bình, min, max, n của chuỗi tương quan hạng (bỏ NaN)."""
     x = corr.dropna()
     return {"mean": x.mean(), "min": x.min(), "max": x.max(), "n": len(x)}
+
+
+# ---------------------------------------------------------------------------
+# Đánh giá dự báo rủi ro (mốc 3)
+# ---------------------------------------------------------------------------
+
+
+def forward_month_daily_returns(daily_returns: pd.DataFrame, t) -> pd.DataFrame:
+    """Lợi suất ngày ở các phiên thứ 2 … cuối của tháng sau tháng chứa t (cùng cửa sổ forward_month_returns).
+
+    daily_returns: bảng từ data.returns(). Tháng sau không có (hoặc chỉ có 1) phiên → bảng rỗng.
+    """
+    cal = daily_returns.index
+    if not cal.is_monotonic_increasing:
+        raise ValueError("daily_returns phải có index ngày tăng dần.")
+    sessions = cal[cal.to_period("M") == pd.Period(t, freq="M") + 1]
+    return daily_returns.loc[sessions[1:]]
+
+
+def realized_portfolio_vol(daily: pd.DataFrame, weights: pd.Series, annualization: int) -> float:
+    """Vol thực hiện năm hóa của danh mục tỷ trọng cố định: std(ddof=1) của Σ_i w_i r_i,d × √annualization.
+
+    Ô NaN (tạm ngừng, hủy niêm yết giữa tháng, mã không có cột) tính lợi suất 0; ngày quay lại sau tạm ngừng
+    đã mang lợi suất gộp (data.returns). Ít hơn 2 phiên → NaN.
+    """
+    if len(daily) < 2:
+        return np.nan
+    r = daily.reindex(columns=weights.index).fillna(0.0).to_numpy() @ weights.to_numpy(dtype="float64")
+    return float(np.std(r, ddof=1) * np.sqrt(annualization))
+
+
+def forecast_vol(sigma: pd.DataFrame, weights: pd.Series) -> float:
+    """Vol dự báo √(wᵀ Σ w); Σ năm hóa → vol năm hóa. Tỷ trọng căn theo nhãn của Σ."""
+    w = weights.reindex(sigma.index)
+    if w.isna().any():
+        raise ValueError(f"Thiếu tỷ trọng cho mã: {list(w.index[w.isna()])}")
+    w = w.to_numpy(dtype="float64")
+    return float(np.sqrt(w @ sigma.to_numpy() @ w))
+
+
+def random_long_only_weights(n_names: int, n_portfolios: int, rng: np.random.Generator) -> np.ndarray:
+    """n_portfolios bộ tỷ trọng long-only ngẫu nhiên đều trên đơn hình (Dirichlet(1, …, 1)): mảng n_portfolios × n_names."""
+    return rng.dirichlet(np.ones(n_names), size=n_portfolios)
+
+
+def min_variance_long_only(sigma: pd.DataFrame) -> pd.Series:
+    """Danh mục phương sai tối thiểu long-only: min wᵀ Σ w, Σ w = 1, w ≥ 0 (scipy SLSQP).
+
+    Chỉ là công cụ đánh giá Σ, KHÔNG phải bộ phân bổ của chiến lược (tầng 4). Không hội tụ → ValueError.
+    """
+    s = sigma.to_numpy(dtype="float64")
+    n = len(s)
+    scale = np.trace(s) / n  # đưa hàm mục tiêu về cỡ 1 để tiêu chuẩn dừng có nghĩa
+    a = s / scale
+    res = minimize(
+        lambda w: w @ a @ w,
+        np.full(n, 1.0 / n),
+        jac=lambda w: 2.0 * a @ w,
+        method="SLSQP",
+        bounds=[(0.0, 1.0)] * n,
+        constraints=[{"type": "eq", "fun": lambda w: w.sum() - 1.0, "jac": lambda w: np.ones_like(w)}],
+        options={"ftol": 1e-14, "maxiter": 1000},
+    )
+    if not res.success:
+        raise ValueError(f"Tối ưu phương sai tối thiểu không hội tụ: {res.message}")
+    w = np.clip(res.x, 0.0, None)
+    return pd.Series(w / w.sum(), index=sigma.index, name="weight")
+
+
+def risk_forecast_losses(realized_vol, forecast_vol) -> pd.DataFrame:
+    """Sai số dự báo theo từng quan sát (vol năm hóa).
+
+    bias_ratio = vol thực hiện / vol dự báo (lý tưởng ≈ 1);
+    qlike = RV/F − ln(RV/F) − 1 trên phương sai RV = vol thực hiện², F = vol dự báo² (≥ 0, = 0 khi khớp);
+    mse = (RV − F)² trên phương sai năm hóa.
+    """
+    rv = np.asarray(realized_vol, dtype="float64") ** 2
+    f = np.asarray(forecast_vol, dtype="float64") ** 2
+    ratio = rv / f
+    return pd.DataFrame({
+        "bias_ratio": np.sqrt(ratio),
+        "qlike": ratio - np.log(ratio) - 1.0,
+        "mse": (rv - f) ** 2,
+    })
+
+
+def risk_forecast_table(daily_returns: pd.DataFrame, cov_by_date: dict, n_random: int, seed: int,
+                        annualization: int) -> pd.DataFrame:
+    """Vol dự báo và vol thực hiện tháng sau cho các danh mục thử, mỗi ngày Σ.
+
+    cov_by_date: {ngày t: kết quả risk_model.estimate_cov} của MỘT cách ước lượng. Danh mục thử trên tập mã
+    của Σ: "equal" (chia đều), "random" (n_random bộ Dirichlet, rng = default_rng(seed) đi theo thứ tự ngày →
+    cùng seed và cùng tập mã thì cùng tỷ trọng giữa các cách ước lượng), "min_var" (min_variance_long_only).
+    Trả bảng dài: date, kind, portfolio, forecast_vol, realized_vol, n_names (số mã tỷ trọng > 1%).
+    Ngày mà tháng sau không đủ phiên → bỏ qua.
+    """
+    rng = np.random.default_rng(seed)
+    rows = []
+    for t in sorted(cov_by_date):
+        res = cov_by_date[t]
+        sigma = res["sigma"]
+        n = len(sigma)
+        rand = random_long_only_weights(n, n_random, rng)  # rút trước khi bỏ ngày để chuỗi rng không phụ thuộc dữ liệu tương lai
+        daily = forward_month_daily_returns(daily_returns, t)
+        if len(daily) < 2:
+            continue
+        ports = [("equal", 0, pd.Series(1.0 / n, index=sigma.index))]
+        ports += [("random", i, pd.Series(rand[i], index=sigma.index)) for i in range(n_random)]
+        ports.append(("min_var", 0, min_variance_long_only(sigma)))
+        for kind, pid, w in ports:
+            rows.append({
+                "date": pd.Timestamp(t),
+                "kind": kind,
+                "portfolio": pid,
+                "forecast_vol": forecast_vol(sigma, w),
+                "realized_vol": realized_portfolio_vol(daily, w, annualization),
+                "n_names": int((w > 0.01).sum()),
+            })
+    return pd.DataFrame(rows, columns=["date", "kind", "portfolio", "forecast_vol", "realized_vol", "n_names"])
+
+
+def risk_loss_summary(table: pd.DataFrame) -> dict:
+    """Tóm tắt sai số dự báo của một loại danh mục: lấy TB theo ngày (gộp các danh mục cùng ngày) rồi tóm tắt
+    theo tháng: bias ratio TB và trung vị, QLIKE TB, MSE TB, vol dự báo / thực hiện TB, số tháng."""
+    t = table.dropna(subset=["forecast_vol", "realized_vol"])
+    losses = risk_forecast_losses(t["realized_vol"], t["forecast_vol"]).set_index(t.index)
+    by_date = pd.concat([t[["date", "forecast_vol", "realized_vol"]], losses], axis=1).groupby("date").mean()
+    return {
+        "bias_ratio_mean": by_date["bias_ratio"].mean(),
+        "bias_ratio_median": by_date["bias_ratio"].median(),
+        "qlike_mean": by_date["qlike"].mean(),
+        "mse_mean": by_date["mse"].mean(),
+        "forecast_vol_mean": by_date["forecast_vol"].mean(),
+        "realized_vol_mean": by_date["realized_vol"].mean(),
+        "n": len(by_date),
+    }
