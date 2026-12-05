@@ -2,7 +2,7 @@
 
 ## Mục tiêu dự án
 Chiến lược "Danh mục VN100 kỷ luật", phiên bản 1: chỉ mua, tái cân bằng hằng tháng.
-Tín hiệu momentum 12-1 và biến động thấp → chọn top 20 → phân bổ (chia đều / ERC / HRP)
+Tín hiệu momentum 12-1 và biến động thấp → chọn top 15 → phân bổ (chia đều / ERC / HRP)
 → nhắm mục tiêu biến động → backtest theo luật Việt Nam → tearsheet.
 Phiên bản 1 ưu tiên đúng và đơn giản: KHÔNG dùng ML, CPPI, Black-Litterman.
 
