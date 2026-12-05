@@ -367,3 +367,54 @@ Trong mẫu: áp tại 47 phiên cuối tháng (01/2021 → 11/2024), nắm gi�
 - Phép kiểm hợp lý đạt: biến thể không nhắm vol trùng lợi suất gộp mốc 4; vol dự báo EWMA của core chia đều trùng mốc 3 (bias ratio 0,999).
 - Nhắm vol đưa vol năm hóa về ~15% nhưng không giảm tháng xấu nhất (tháng đó exposure = 1) và giảm lợi suất TB theo exposure; đánh giá sau phí ở mốc 6.
 - Không chỉnh vol mục tiêu hay tham số theo kết quả ở đây.
+
+---
+
+## Mốc 6: backtest theo luật Việt Nam
+
+Code: `src/backtest.py`, báo cáo `reports/backtest.md` + `reports/backtest/*.csv` (`scripts/backtest_report.py`, experiment `m6_backtest`).
+Trong mẫu: 47 lần tái cân bằng, tín hiệu phiên cuối tháng 01/2021 → 11/2024, khớp ở close phiên đầu tháng sau 2021-02-01 → 2024-12-02; NAV từ 2021-01-29 (10 tỷ đồng tiền mặt) đến 2024-12-31.
+
+### Tham số cố định (`config/backtest.yaml` + `config/market.yaml`, không tối ưu)
+
+- Vốn 10 tỷ đồng; phí môi giới 0,15% mỗi chiều, thuế bán 0,1%, trượt giá 0,05% mỗi chiều (ba tham số riêng, cùng tính trên số CP × close thô).
+- Lô 100 (làm tròn XUỐNG), T+2, mỗi mã mỗi phiên ≤ 10% × ADV; thử lại 5 phiên; tiền mặt lợi suất 0.
+- 3 chiến lược đã chốt từ mốc 4/5: (a) Core · chia đều, không nhắm vol (cơ sở); (b) Momentum · ERC, nhắm vol 15% (ứng viên chính); (c) Momentum · ERC, không nhắm vol. Benchmark VN30INDEX.
+
+### Quyết định (người dùng xác nhận 2026-12-05)
+
+1. **Cổ tức:** định giá theo close_adj = cổ tức tiền và cổ phiếu tái đầu tư ngay tại ngày GDKHQ; KHÔNG trừ thuế cổ tức 5% (hệ số điều chỉnh gộp không tách được tiền / cổ phiếu) → thiên lệch có lợi ~0,1–0,15%/năm.
+2. **ADV** ở phiên khớp d = TB `bars_extra.value_matched` (khớp lệnh) các phiên có dữ liệu trong d−20 … d−1 (không gồm d). Không có phiên nào → chặn.
+3. **Thử lại:** lệnh sống ở d0 và tối đa 5 phiên sau, giữ nguyên số CP còn lại; hết hạn → hủy, ghi lại.
+4. **Tiền âm cực nhỏ** (< 1e-9 × NAV, sai số dấu phẩy động) chỉ được đặt về 0 ở chế độ đối chiếu frictionless; chế độ thật tiền âm → dừng với lỗi (có test).
+5. **VN30INDEX thiếu dòng:** 16 phiên trong mẫu có giá cổ phiếu nhưng file VN30INDEX của CafeF không có dòng (3 phiên VNINDEX vẫn có). Ghi tay ở `config/benchmark_gaps.csv` (lý do "CafeF thiếu dòng", có nguồn), KHÔNG điền dữ liệu; lợi suất gộp qua khoảng trống khi so sánh. Script dừng nếu gặp phiên trống chưa khai báo.
+
+### Giả định (đã xác nhận 2026-12-05)
+
+- Lệnh ATC khớp ở close phiên đầu tháng; số CP tính bằng NAV và close của chính phiên đó (lý tưởng hóa).
+- Bán trước, mua sau; tiền bán dùng mua ngay cùng ngày. Thiếu tiền → co tỷ lệ mọi lệnh mua rồi làm tròn xuống lô.
+- Số CP tương đương có thể lẻ sau sự kiện quyền; bán toàn bộ thì bán cả phần lẻ.
+- Mã hủy niêm yết khi đang giữ: bán toàn bộ ở close phiên cuối, bỏ qua trần/sàn/ADV/T+2.
+- Mỗi khoảng chạy bắt đầu lại từ tiền mặt (mốc 7 không nối tiếp danh mục trong mẫu).
+- Rào niêm phong: `backtest.check_period` từ chối khoảng ngoài 2021-02-01 → 2024-12-31 nếu không có cờ `--out-of-sample` (có test).
+
+### Kết quả trong mẫu (sau chi phí; Sharpe với lãi suất phi rủi ro 0)
+
+| Chiến lược | Năm hóa | Năm hóa gộp | Vol | Sharpe | Max drawdown | Vòng quay/năm | Chi phí %NAV/năm |
+|---|---|---|---|---|---|---|---|
+| (a) Core · chia đều | 8,92% | 9,18% | 20,34% | 0,52 | −39,99% | 39% | 0,24% |
+| (b) Momentum · ERC, nhắm vol 15% | 6,07% | 7,07% | 15,56% | 0,46 | −34,08% | 184% | 0,93% |
+| (c) Momentum · ERC, không nhắm vol | 10,46% | 11,51% | 20,64% | 0,59 | −40,49% | 180% | 0,95% |
+| VN30INDEX (chỉ số giá, không cổ tức) | 6,75% | — | 20,49% | 0,42 | −42,46% | — | — |
+
+- So với (a): (b) −2,85%/năm (TE 9,15%, IR −0,38); (c) +1,54%/năm (TE 6,66%, IR 0,22).
+- Lệnh bị chặn ít: 5–13 lần mỗi chiến lược, chủ yếu mua ở giá trần; không có tạm ngừng, T+2 hay hủy niêm yết ràng buộc.
+- Đối chiếu: bản frictionless khớp lợi suất gộp mốc 4/5, sai lệch tối đa 4,8e-15 trên 141 (chiến lược, tháng). Vòng quay khớp mốc 4.
+
+### Nhận xét
+
+- Ứng viên chính (b) đã khai báo trước, thua cơ sở (a) trong mẫu; KHÔNG đổi ứng viên sau khi xem kết quả; mốc 7 chạy ngoài mẫu cả 3 chiến lược đã khai báo.
+- Chi phí ăn ~1 điểm %/năm của momentum (vòng quay ~180%/năm) so với 0,26 điểm % của core.
+- Nhắm vol giảm vol (15,6% so với 20,6%) và max drawdown (−34,1% so với −40,5%) nhưng Sharpe thấp hơn (0,46 so với 0,59); chưa phân tích nguyên nhân.
+- So với VN30INDEX thiên lệch có lợi cho chiến lược (chỉ số không gồm cổ tức); so sánh công bằng là với (a).
+- logs/experiments.csv có 3 dòng `m6_backtest` (lần 2 sửa lời mô tả khoảng trống VN30, lần 3 thêm kiểm tra `benchmark_gaps.csv`); số liệu giống nhau.
