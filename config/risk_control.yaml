@@ -1,0 +1,11 @@
+# Tham số kiểm soát rủi ro mốc 5 (tầng 5). CỐ ĐỊNH theo thiết kế ban đầu, không tối ưu để tăng Sharpe/giảm vol.
+target_vol: 0.15          # vol mục tiêu của danh mục, năm hóa
+max_exposure: 1.0         # tỷ lệ tối đa đầu tư vào cổ phiếu: long-only, không đòn bẩy
+cash_return: 0.0          # GIẢ ĐỊNH THẬN TRỌNG: phần không đầu tư giữ tiền mặt, lợi suất 0
+var_levels: [0.95, 0.99]  # mức tin cậy của VaR / ES 1 ngày
+var_window: 252           # số phiên lợi suất ngày cho VaR lịch sử và Σ EWMA (phiên t−251 … t)
+risk_method: ewma         # Σ đo rủi ro danh mục (quyết định mốc 3); λ, min_obs, annualization lấy từ config/risk.yaml
+
+evaluation:
+  # 2 danh mục đại diện (universe, method) của mốc 4: cơ sở và ứng viên chiến lược
+  portfolios: [[core, equal_weight], [momentum, erc]]
