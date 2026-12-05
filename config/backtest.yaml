@@ -1,0 +1,18 @@
+# Tham số backtest mốc 6 (tầng 6). CỐ ĐỊNH theo thiết kế ban đầu, không tối ưu để tăng Sharpe.
+# Phí môi giới mua/bán (buy_fee, sell_fee = 0,15%), thuế bán (sell_tax = 0,1%), lô (lot_size = 100), T+2
+# (settlement_days), giới hạn thanh khoản (liquidity.max_pct_adv = 10%, liquidity.adv_window = 20 phiên) đọc từ
+# config/market.yaml, KHÔNG lặp lại ở đây.
+initial_capital: 10000000000   # vốn ban đầu 10 tỷ đồng, toàn tiền mặt ở phiên trước lần khớp đầu tiên
+slippage: 0.0005               # trượt giá 0,05% mỗi chiều, tính trên giá trị lệnh (số CP × close thô)
+retry_sessions: 5              # lệnh không khớp hết được thử lại tối đa 5 phiên sau phiên đặt lệnh đầu tiên
+cash_return: 0.0               # GIẢ ĐỊNH THẬN TRỌNG: tiền mặt lợi suất 0
+adv_source: value_matched      # ADV = TB bars_extra.value_matched (giá trị khớp lệnh, đồng) các phiên d−20 … d−1
+
+# Danh mục đã chốt ở mốc 4/5, không thêm biến thể.
+strategies:
+  core_ew:    {universe: core,     method: equal_weight, vol_target: false}  # (a) cơ sở
+  mom_erc_vt: {universe: momentum, method: erc,          vol_target: true}   # (b) ứng viên chính
+  mom_erc:    {universe: momentum, method: erc,          vol_target: false}  # (c)
+base_strategy: core_ew
+benchmark: VN30                # cột của index_close: VN30INDEX, chỉ số GIÁ (không gồm cổ tức)
+annualization: 252             # số phiên/năm khi năm hóa
