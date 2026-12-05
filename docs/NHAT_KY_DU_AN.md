@@ -292,3 +292,78 @@ Mã trong rổ thiếu dữ liệu Σ hoặc thiếu tín hiệu → tỷ trọn
 - Các phép kiểm hợp lý đều đạt: core chia đều gần VN30INDEX, ERC core có đóng góp rủi ro đúng 1/30, vol dự báo giảm dần từ chia đều → HRP như kỳ vọng.
 - Vòng quay của momentum cao (~170–200%/năm): chênh lệch lợi suất gộp so với core phải được kiểm lại sau phí và thuế ở mốc 6.
 - Chỉ 47 tháng; không chọn cách chia hay tham số dựa trên lợi suất gộp ở đây.
+
+---
+
+## Mốc 5: kiểm soát rủi ro (nhắm vol, VaR / ES)
+
+Code: `src/risk_control.py`, báo cáo `reports/risk_control.md` + `reports/risk_control/*.csv` (`scripts/risk_control_report.py`, experiment `m5_risk_control`).
+Trong mẫu: áp tại 47 phiên cuối tháng (01/2021 → 11/2024), nắm giữ tháng sau (02/2021 → 12/2024); 2 danh mục đại diện của mốc 4: Core · chia đều (cơ sở) và Momentum · ERC (ứng viên), mỗi cái có / không nhắm vol.
+
+### Tham số cố định (`config/risk_control.yaml`, không tối ưu)
+
+- Vol mục tiêu 15%/năm; exposure e = min(1, 15% / √(wᵀΣ_EWMA w)); tỷ trọng cuối = e·w, phần còn lại tiền mặt.
+- **Tiền mặt lợi suất 0 — giả định thận trọng.** Code chỉ chấp nhận 0 (khác 0 → lỗi, vì cần quy đổi ngày/tháng).
+- VaR / ES 1 ngày ở mức 95% và 99%, cửa sổ 252 phiên; Σ EWMA λ = 0,94 của mốc 3 (λ, min_obs lấy từ `config/risk.yaml`).
+- VaR lịch sử: 252 lợi suất danh mục mô phỏng với tỷ trọng hiện tại. VaR Gauss: σ từ Σ_EWMA ngày.
+- Kiểm định: Kupiec (POF), Christoffersen (độc lập), coverage có điều kiện LR_cc = LR_pof + LR_ind.
+
+### Quyết định (người dùng xác nhận 2026-12-05)
+
+- **Mốc 6 dùng VaR lịch sử.** VaR Gauss bị bác ở mức 99% do đuôi dày: tỷ lệ vượt 2,58% (core) và 2,36% (momentum) so với kỳ vọng 1%, p Kupiec ≈ 0,000. VaR lịch sử đạt ở cả 95% và 99%.
+- Vol targeting 15% dùng Σ EWMA như đã chọn ở mốc 3.
+
+### Giả định (đã xác nhận 2026-12-05)
+
+1. **Σ EWMA của momentum** là khối con của Σ EWMA cả rổ VN30.
+2. **VaR Gauss: μ = 0.** VaR lịch sử dùng lợi suất thô (có TB); ô thiếu trong cửa sổ → 0. Mã có tỷ trọng mà < 200 lợi suất hợp lệ → dừng với lỗi.
+3. **VaR lịch sử theo thống kê thứ tự**, không nội suy: lỗ xếp giảm dần, k = ⌈n(1−α)⌉, VaR = lỗ thứ k, ES = TB k lỗ lớn nhất (n = 252: k = 13 ở 95%, k = 3 ở 99%).
+4. **Backtest VaR cuốn chiếu hằng ngày:** tỷ trọng (và exposure) cố định từ cuối tháng t; mỗi phiên d trong kỳ nắm giữ (phiên thứ 2 … cuối tháng sau), VaR tính tại phiên liền trước d (chỉ thông tin < d). Vượt khi r < −VaR. Chuỗi vượt nối các tháng theo thời gian (bỏ phiên đầu mỗi tháng).
+5. **Tiền mặt lợi suất 0** → nhắm vol chỉ co giãn VaR và lợi suất theo exposure, nên cờ vượt và p-value có/không nhắm vol trùng hệt (script kiểm tra, khác → dừng).
+6. **Tỷ trọng cố định trong tháng** (không trôi) khi tính vol thực hiện và lợi suất ngày; ô thiếu trong kỳ nắm giữ → lợi suất 0.
+7. **Không đổi vol mục tiêu** theo kết quả trong mẫu.
+
+### Nhắm vol (TB 47 tháng)
+
+| Danh mục | Biến thể | Exposure TB (min–max) | Tháng e = 1 | Vol dự báo TB | Vol thực hiện TB | TB (thực hiện − 15%) | RMSE so với 15% | Bias ratio |
+|---|---|---|---|---|---|---|---|---|
+| Core · chia đều | không nhắm vol | 1 | 47/47 | 19,76% | 18,50% | +3,50% | 9,47% | 0,999 |
+| Core · chia đều | nhắm vol 15% | 0,80 (0,39–1,00) | 18/47 | 14,15% | 13,98% | −1,02% | 6,32% | 0,999 |
+| Momentum · ERC | không nhắm vol | 1 | 47/47 | 19,61% | 18,76% | +3,76% | 9,72% | 1,013 |
+| Momentum · ERC | nhắm vol 15% | 0,79 (0,36–1,00) | 13/47 | 14,16% | 14,17% | −0,83% | 6,53% | 1,013 |
+
+- Vol thực hiện TB thấp hơn 15% một chút vì exposure bị chặn ở 1 trong 13–18 tháng (không đòn bẩy).
+- Độ lệch chuẩn vol thực hiện giảm từ ~9% xuống ~6,4%/năm.
+
+### Backtest VaR 1 ngày (931 phiên mỗi danh mục)
+
+| Danh mục | Cách | Mức | Tỷ lệ vượt | p Kupiec | p Christoffersen | p cc |
+|---|---|---|---|---|---|---|
+| Core · chia đều | Lịch sử | 95% | 4,62% | 0,589 | 0,056 | 0,138 |
+| Core · chia đều | Lịch sử | 99% | 0,75% | 0,426 | 0,745 | 0,691 |
+| Core · chia đều | Gauss | 95% | 5,26% | 0,715 | 0,154 | 0,338 |
+| Core · chia đều | Gauss | 99% | 2,58% | 0,000 | 0,259 | 0,000 |
+| Momentum · ERC | Lịch sử | 95% | 5,05% | 0,946 | 0,113 | 0,283 |
+| Momentum · ERC | Lịch sử | 99% | 0,75% | 0,426 | 0,745 | 0,691 |
+| Momentum · ERC | Gauss | 95% | 5,26% | 0,715 | 0,154 | 0,338 |
+| Momentum · ERC | Gauss | 99% | 2,36% | 0,000 | 0,302 | 0,001 |
+
+- VaR 1 ngày TB tại cuối tháng (không nhắm vol, core): lịch sử 2,46% / 4,41% (95% / 99%), Gauss 2,05% / 2,90%.
+- Mức 99% chỉ có ~9 lần vượt kỳ vọng nên sức mạnh kiểm định thấp.
+
+### Lợi suất tháng GỘP — CHƯA PHẢI KẾT QUẢ BACKTEST
+
+**Chưa phí, chưa thuế, chưa luật giao dịch VN. Chỉ để kiểm tra hợp lý; số chính thức ở mốc 6.**
+
+| Danh mục | Biến thể | TB/tháng | Vol năm hóa | Tích lũy | Tháng xấu nhất |
+|---|---|---|---|---|---|
+| Core · chia đều | không nhắm vol | 0,53% | 18,64% | 20,2% | −11,50% |
+| Core · chia đều | nhắm vol 15% | 0,34% | 15,01% | 12,3% | −11,50% |
+| Momentum · ERC | không nhắm vol | 0,84% | 19,71% | 38,1% | −9,56% |
+| Momentum · ERC | nhắm vol 15% | 0,58% | 15,04% | 25,9% | −9,56% |
+
+### Nhận xét
+
+- Phép kiểm hợp lý đạt: biến thể không nhắm vol trùng lợi suất gộp mốc 4; vol dự báo EWMA của core chia đều trùng mốc 3 (bias ratio 0,999).
+- Nhắm vol đưa vol năm hóa về ~15% nhưng không giảm tháng xấu nhất (tháng đó exposure = 1) và giảm lợi suất TB theo exposure; đánh giá sau phí ở mốc 6.
+- Không chỉnh vol mục tiêu hay tham số theo kết quả ở đây.
