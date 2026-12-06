@@ -418,3 +418,72 @@ Trong mẫu: 47 lần tái cân bằng, tín hiệu phiên cuối tháng 01/2021
 - Nhắm vol giảm vol (15,6% so với 20,6%) và max drawdown (−34,1% so với −40,5%) nhưng Sharpe thấp hơn (0,46 so với 0,59); chưa phân tích nguyên nhân.
 - So với VN30INDEX thiên lệch có lợi cho chiến lược (chỉ số không gồm cổ tức); so sánh công bằng là với (a).
 - logs/experiments.csv có 3 dòng `m6_backtest` (lần 2 sửa lời mô tả khoảng trống VN30, lần 3 thêm kiểm tra `benchmark_gaps.csv`); số liệu giống nhau.
+
+---
+
+## Mốc 7a: phân tích bổ sung (trong mẫu)
+
+Code: `src/metrics.py` (chỉ số + Deflated Sharpe), `src/pipeline.py` (đường nạp dữ liệu → tỷ trọng → thị trường dùng chung), `evaluation.survivorship_biased_universe`, tham số `cost_scale` trong `src/backtest.py`.
+Báo cáo: `reports/robustness.md` + `reports/robustness/*.csv` (`scripts/robustness_report.py`, experiment `m7a_metrics_dsr`, `m7a_cost_sensitivity`, `m7a_survivorship`); `reports/tearsheet.md` + `reports/figures/*.png` (`scripts/tearsheet.py`, experiment `m7a_tearsheet`, đọc NAV mốc 6, không chạy lại backtest).
+Chưa chạy ngoài mẫu.
+
+### Quyết định (người dùng xác nhận 2026-12-05 / 06)
+
+1. **Đếm số lần thử N:** mỗi cấu hình (tín hiệu × vũ trụ × cách chia × nhắm vol) đã xem hiệu quả trong mẫu tính 1 lần, khử trùng, đọc từ `logs/experiments.csv` (`metrics.count_trials`, quy tắc trong `TRIAL_RULES`): m2 +2 tín hiệu, m4 +8 danh mục, m5 +2 bản nhắm vol, m6 +0 → **N = 12**. Không tính m3 và các phân tích 7a. Experiment lạ trong log → dừng.
+2. **V[SR] trong DSR = 1/(T−1)**: phương sai Sharpe ước lượng dưới H0 (SR thật = 0, lần thử độc lập).
+3. **Độ nhạy chi phí:** chỉ nhân phí môi giới và trượt giá; thuế bán 0,1% giữ nguyên (luật); riêng ×0 bỏ cả thuế (= lợi suất gộp mốc 6). Chỉ để phân tích, KHÔNG dùng để chọn.
+4. **Giả định chỉ số:** skew / kurtosis không bias (kurtosis không trừ 3); tháng thắng theo tháng lịch, 02/2021 tính từ NAV 29/01; drawdown chưa hồi phục ghi "chưa hồi phục", không cắt ngắn; Sharpe cuốn chiếu cần đủ 252 phiên.
+
+### Deflated Sharpe Ratio (Bailey & López de Prado 2014)
+
+| Chiến lược | Sharpe năm hóa | SR₀ năm hóa (N = 12) | PSR (SR > 0) | DSR N = 12 | DSR N = 10 | DSR N = 20 |
+|---|---|---|---|---|---|---|
+| (a) Core · chia đều | 0,52 | 0,85 | 0,846 | 0,265 | 0,295 | 0,194 |
+| (b) Momentum · ERC, nhắm vol 15% | 0,46 | 0,85 | 0,814 | 0,224 | 0,252 | 0,161 |
+| (c) Momentum · ERC, không nhắm vol | 0,59 | 0,85 | 0,873 | 0,306 | 0,338 | 0,229 |
+
+- Không chiến lược nào gần ngưỡng DSR 0,95: với ~4 năm lợi suất ngày và 12 lần thử, Sharpe trong mẫu chưa phân biệt được với may mắn do chọn lọc.
+- Lợi suất ngày lệch trái (skew −0,44 … −0,64) và đuôi dày (kurtosis 6,2), làm DSR thấp hơn so với giả định chuẩn.
+- Test khớp ví dụ số của bài báo (SR₀ ≈ 0,1132, DSR ≈ 0,9004).
+
+### Độ nhạy theo chi phí (lợi suất năm hóa sau chi phí)
+
+| Chiến lược | ×0 | ×0,5 | ×1 | ×2 | ×3 |
+|---|---|---|---|---|---|
+| (a) Core · chia đều | 9,18% | 9,02% | 8,92% | 8,72% | 8,54% |
+| (b) Momentum · ERC, nhắm vol 15% | 7,07% | 6,48% | 6,07% | 5,29% | 4,48% |
+| (c) Momentum · ERC, không nhắm vol | 11,51% | 10,88% | 10,46% | 9,61% | 8,76% |
+
+- Momentum mất ~0,8 điểm %/năm mỗi lần chi phí tăng thêm ×1 (vòng quay ~180%/năm); core chỉ ~0,2 điểm %.
+- Sharpe ×3: (a) 0,51, (b) 0,36, (c) 0,51. Ở ×3, (c) và (a) có Sharpe ngang nhau.
+- Kiểm tra: mức ×1 và ×0 khớp NAV sau chi phí / gộp của mốc 6 (sai lệch tương đối ≤ 1e-9).
+
+### Thí nghiệm thiên lệch sống sót — minh họa lỗi, không phải chiến lược
+
+Vũ trụ SAI: 30 mã VN30 tại 2024-12-31 áp ngược cho mọi tháng từ 01/2021; 8/30 mã này chưa thuộc VN30 ở tháng tín hiệu đầu.
+
+| Chiến lược | Lợi suất năm hóa đúng → SAI | Sharpe đúng → SAI | Max drawdown đúng → SAI |
+|---|---|---|---|
+| (a) Core · chia đều | 8,92% → 11,07% (+2,15 điểm %) | 0,52 → 0,61 | −39,99% → −37,73% |
+| (c) Momentum · ERC | 10,46% → 16,85% (+6,39 điểm %) | 0,59 → 0,83 | −40,49% → −28,95% |
+
+- Lỗi vũ trụ làm lợi suất năm hóa của momentum tăng ~1,6 lần (+6,39 điểm %), gấp ~3 lần ảnh hưởng lên core (+2,15 điểm %).
+- Riêng ở (c), chênh lệch do lỗi vũ trụ (6,39 điểm %) lớn hơn chênh lệch lớn nhất giữa 3 chiến lược đã khai báo (4,39 điểm %, (c) − (b)) → xác nhận vũ trụ theo thời điểm là bắt buộc.
+
+### Drawdown (sau chi phí)
+
+| Chiến lược | Max drawdown | Đỉnh → đáy | Hồi phục đến 31/12/2024 | Drawdown ngày 31/12/2024 | Calmar |
+|---|---|---|---|---|---|
+| (a) Core · chia đều | −39,99% | 06/04/2022 → 15/11/2022 | chưa | −11,0% | 0,22 |
+| (b) Momentum · ERC, nhắm vol 15% | −34,08% | 06/04/2022 → 31/10/2023 | chưa | −13,6% | 0,18 |
+| (c) Momentum · ERC, không nhắm vol | −40,49% | 06/04/2022 → 31/10/2023 | chưa | −18,2% | 0,26 |
+| VN30INDEX (chỉ số giá) | −42,46% | 25/11/2021 → 15/11/2022 | chưa | −14,5% | 0,16 |
+
+- Cả 3 chiến lược ở dưới đỉnh 06/04/2022 suốt 686 phiên đến hết giai đoạn trong mẫu.
+- Nhắm vol giảm độ sâu drawdown của momentum (−34% so với −40%) nhưng không rút ngắn thời gian dưới đỉnh.
+
+### Nhận xét
+
+- Kết quả 7a KHÔNG đổi ứng viên hay tham số: (b) vẫn là ứng viên chính đã khai báo; mốc 7 chạy ngoài mẫu cả 3 chiến lược.
+- DSR thấp nghĩa là kết quả ngoài mẫu là bằng chứng chính; cần đọc nó với kỳ vọng thấp.
+- Chạy lại `scripts/backtest_report.py` sau khi chuyển sang `src/pipeline.py`: `nav.csv`, `trades.csv`, `blocked.csv`, `orders.csv`, `reconciliation.csv` giống từng byte bản mốc 6; `summary.csv` chỉ thêm cột chỉ số mới. Log có thêm 1 dòng `m6_backtest` (tổng 4).
