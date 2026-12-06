@@ -279,6 +279,7 @@ TRIAL_RULES = {
     "m7a_cost_sensitivity": "ignore",
     "m7a_survivorship": "ignore",
     "m7a_tearsheet": "ignore",
+    "m7b_oos": "ignore",                # chạy ngoài mẫu 1 lần các chiến lược đã khai báo, không phải lần thử mới
 }
 TRIAL_SIGNALS = ("momentum", "low_vol")
 _UNIVERSES = ("core", "momentum")
