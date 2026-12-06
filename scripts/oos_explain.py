@@ -213,6 +213,7 @@ def main() -> None:
     worst = tab.sort_values("active").head(TOP_N)
 
     # --- Ghi -----------------------------------------------------------------------------------------
+    prev_runs = int((pd.read_csv(LOG_PATH)["experiment"] == EXPERIMENT).sum())
     head_commit = git("rev-parse", "--short", "HEAD")
     dirty = bool(git("status", "--porcelain"))
     now = datetime.now().isoformat(timespec="seconds")
@@ -222,7 +223,8 @@ def main() -> None:
     def row(tk, s):
         return (f"| {tk} | {pct(s['w_idx_mean'], 1)} | {pct(s['w_a_mean'], 1)} | {pct(s['total_return'], 1)} "
                 f"| {pct(s['contrib_idx'])} | {pct(s['contrib_a'])} | {pct(s['active'])} "
-                f"| {s['months_held_core_ew']} / {s['months_held_mom_erc_vt']} / {s['months_held_mom_erc']} |")
+                f"| {int(s['months_held_core_ew'])} / {int(s['months_held_mom_erc_vt'])} / "
+                f"{int(s['months_held_mom_erc'])} |")
 
     header = ("| Mã | Tỷ trọng TB chỉ số (xấp xỉ) | Tỷ trọng TB (a) | Lợi suất của mã | Đóng góp vào chỉ số "
               "| Đóng góp vào (a) | Chủ động (a − chỉ số) | Số tháng nắm (a) / (b) / (c) |")
@@ -293,6 +295,12 @@ def main() -> None:
         f"({'—' if pd.isna(share) else f'{100 * share:.0f}%'} của tổng chủ động).",
         f"- {TOP_N} mã này chiếm TB {pct(top['w_idx_mean'].sum(), 1)} chỉ số (xấp xỉ) nhưng chỉ "
         f"{pct(top['w_a_mean'].sum(), 1)} danh mục (a).",
+        f"- **Độ lớn từ mô hình KHÔNG đáng tin, chỉ có hướng:** bản sao khớp theo ngày (tương quan {rep_corr:.3f}) "
+        f"nhưng tổng lợi suất ngày cộng dồn của bản sao ({pct(rep_sum_model)}) cao hơn chỉ số "
+        f"({pct(rep_sum_actual)}) {pct(rep_sum_model - rep_sum_actual)} điểm — do tỷ trọng cố định trong giai đoạn "
+        "(không trôi, không áp trần khi mã tăng mạnh) và cổ tức trong close_adj. Vì vậy chủ động −"
+        f"{pct(abs(total_active))} của mô hình lớn hơn nhiều chênh lệch thực tế {pct(real_a - real_idx, 1)}.",
+        "- Lợi suất của mã lấy từ close_adj (data.returns), chưa đối chiếu độc lập với nguồn ngoài.",
         "- Kết luận chỉ đúng trong giới hạn của tỷ trọng xấp xỉ ở trên; cần dữ liệu vốn hóa / free-float thật "
         "để khẳng định. Không dùng phân tích này để đổi chiến lược.",
         "",
@@ -319,8 +327,10 @@ def main() -> None:
                 "top": {tk: {k: round(float(s[k]), 6) for k in ("w_idx_mean", "w_a_mean", "contrib_idx", "active")}
                         for tk, s in top.iterrows()},
                 "total_active": round(total_active, 6), "top_active": round(top_active, 6),
+                "replication_sum_model": round(rep_sum_model, 6), "replication_sum_actual": round(rep_sum_actual, 6),
             }, ensure_ascii=False),
-            "note": "Mốc 7b: phân tích mô tả sau OOS (tỷ trọng VN30 xấp xỉ bằng hồi quy), không đổi chiến lược",
+            "note": "Mốc 7b: phân tích mô tả sau OOS (tỷ trọng VN30 xấp xỉ bằng hồi quy), không đổi chiến lược; "
+                    f"lần chạy số {prev_runs + 1}",
         })
     print("\n".join(lines))
 
