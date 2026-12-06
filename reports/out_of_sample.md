@@ -123,3 +123,61 @@ Khai báo trong `config/benchmark_gaps.csv` (nguồn `reports/data_quality/calen
 - Không đổi chiến lược, tham số hay ứng viên theo kết quả ở đây.
 
 Chi tiết: `reports/out_of_sample/` (nav, trades, blocked, orders, summary, reconciliation, benchmark_gaps, ic_monthly, groups_monthly, var_daily, var_tests, comparison). Log: `logs/experiments.csv`, experiment `m7b_oos`.
+
+## 10. Giải thích (sau OOS)
+
+*Thêm SAU khi chạy ngoài mẫu, bằng `scripts/oos_explain.py` (commit `c5acf96`, 2026-12-06T10:38:53). Phân tích MÔ TẢ: không thay đổi chiến lược, tham số hay ứng viên; không chạy backtest. Các mục 1–9 giữ nguyên như lần chạy tại tag `pre-oos`.*
+
+Giả thuyết: "(a) thua VN30INDEX do nắm ít mã vốn hóa lớn tăng mạnh".
+
+**Dữ liệu dự án KHÔNG có vốn hóa, số cổ phiếu lưu hành hay free-float** (chỉ có giá, khối lượng, giá trị giao dịch, thành phần rổ). Tỷ trọng VN30INDEX vì vậy được **xấp xỉ** bằng hồi quy: mỗi giai đoạn rổ cố định, tìm w ≥ 0, Σw = 1 để Σ wᵢ·rᵢ khớp nhất lợi suất ngày của VN30INDEX (NNLS). Giới hạn của cách xấp xỉ:
+- tỷ trọng cố định trong giai đoạn (chỉ số thật trôi theo giá);
+- lợi suất mã lấy từ close_adj (gồm cổ tức), trong khi chỉ số là chỉ số giá;
+- bỏ các phiên mà chỉ số hoặc phiên trước không có điểm, và phiên ngay sau ngày thiếu dữ liệu;
+- tỷ trọng tự do, chưa áp trần của rổ, nên có thể dồn vào vài mã tương quan cao (đa cộng tuyến).
+
+Tỷ trọng (a) là tỷ trọng MỤC TIÊU (≈ 1/30 mỗi mã có dữ liệu), áp cho các phiên sau phiên khớp; bỏ qua lô, tiền mặt dư, trôi giá và chi phí. Đóng góp = Σ_ngày w·r, cộng dồn số học trên 2025-01-02 → 2026-11-27.
+
+### Độ khớp của tỷ trọng chỉ số xấp xỉ
+
+| Giai đoạn rổ | Số mã | Số phiên hồi quy | R² | Sai số theo dõi/năm | Mã tỷ trọng ≈ 0 | Tỷ trọng lớn nhất | 5 tỷ trọng lớn nhất |
+|---|---|---|---|---|---|---|---|
+| 07/08/2023 → 24/01/2025 | 30 | 362 | 0.994 | 1.24% | 0 | 9.7% | FPT 9.7%; TCB 8.2%; ACB 7.7%; VPB 7.6%; HPG 7.1% |
+| 04/02/2025 → 01/08/2025 | 30 | 116 | 0.985 | 2.82% | 3 | 10.1% | FPT 10.1%; VHM 9.3%; ACB 8.5%; TCB 8.0%; HPG 7.0% |
+| 04/08/2025 → 28/01/2026 | 30 | 79 | 0.989 | 2.48% | 4 | 10.1% | VIC 10.1%; FPT 9.1%; HPG 8.3%; VHM 7.9%; MWG 6.6% |
+| 02/02/2026 → 12/05/2026 | 30 | 63 | 0.968 | 4.84% | 13 | 12.9% | VIC 12.9%; FPT 11.4%; MSN 11.1%; HPG 10.5%; ACB 9.8% |
+| 13/05/2026 → 31/07/2026 | 30 | 58 | 0.990 | 1.41% | 6 | 10.9% | VIC 10.9%; HPG 9.6%; FPT 7.7%; MBB 7.3%; MWG 7.3% |
+| 03/08/2026 → 27/11/2026 | 30 | 81 | 0.982 | 2.10% | 6 | 10.4% | HPG 10.4%; VIC 9.2%; MSN 8.6%; TCB 7.9%; VHM 7.2% |
+
+Trên 414 phiên ngoài mẫu dùng được: tương quan bản sao với chỉ số 0.991; tổng lợi suất ngày cộng dồn bản sao 23.93%, chỉ số 16.20%. Giai đoạn đầu (bắt đầu trước 2025) được hồi quy cả trên phiên 2024.
+
+### 5 mã đóng góp lớn nhất vào VN30INDEX (theo tỷ trọng xấp xỉ)
+
+| Mã | Tỷ trọng TB chỉ số (xấp xỉ) | Tỷ trọng TB (a) | Lợi suất của mã | Đóng góp vào chỉ số | Đóng góp vào (a) | Chủ động (a − chỉ số) | Số tháng nắm (a) / (b) / (c) |
+|---|---|---|---|---|---|---|---|
+| VIC | 8.8% | 3.3% | 1059.1% | 22.94% | 8.91% | -14.03% | 23.0 / 19.0 / 19.0 |
+| VHM | 6.7% | 3.3% | 206.9% | 9.24% | 4.47% | -4.76% | 23.0 / 19.0 / 19.0 |
+| TCB | 7.1% | 3.3% | 28.4% | 2.99% | 1.16% | -1.84% | 23.0 / 16.0 / 16.0 |
+| STB | 3.7% | 3.3% | 86.7% | 2.51% | 2.45% | -0.06% | 23.0 / 23.0 / 23.0 |
+| HDB | 3.9% | 3.3% | 41.4% | 2.11% | 1.52% | -0.59% | 23.0 / 23.0 / 23.0 |
+| **Cộng 5 mã** | 30.2% | 16.7% | — | 39.79% | 18.52% | -21.27% | — |
+| **Cộng mọi mã** | 100.0% | 99.8% | — | 38.82% | 26.56% | -12.25% | — |
+
+### 5 mã có đóng góp chủ động âm nhất của (a)
+
+| Mã | Tỷ trọng TB chỉ số (xấp xỉ) | Tỷ trọng TB (a) | Lợi suất của mã | Đóng góp vào chỉ số | Đóng góp vào (a) | Chủ động (a − chỉ số) | Số tháng nắm (a) / (b) / (c) |
+|---|---|---|---|---|---|---|---|
+| VIC | 8.8% | 3.3% | 1059.1% | 22.94% | 8.91% | -14.03% | 23.0 / 19.0 / 19.0 |
+| VHM | 6.7% | 3.3% | 206.9% | 9.24% | 4.47% | -4.76% | 23.0 / 19.0 / 19.0 |
+| TCB | 7.1% | 3.3% | 28.4% | 2.99% | 1.16% | -1.84% | 23.0 / 16.0 / 16.0 |
+| DGC | 0.3% | 1.3% | -67.6% | -0.65% | -2.20% | -1.55% | 9.0 / 0.0 / 0.0 |
+| MSN | 6.6% | 3.3% | -1.6% | 0.91% | 0.19% | -0.72% | 23.0 / 1.0 / 1.0 |
+
+### Kết quả kiểm tra giả thuyết
+
+- Thực tế (mục 1): tổng lợi suất (a) 27.0%, VN30INDEX 30.4% (chênh -3.4%; (a) gồm cổ tức và chi phí, chỉ số không).
+- Theo mô hình xấp xỉ: đóng góp chủ động cộng dồn của (a) so với chỉ số là -12.25%; riêng 5 mã đóng góp lớn nhất vào chỉ số chiếm -21.27% (174% của tổng chủ động).
+- 5 mã này chiếm TB 30.2% chỉ số (xấp xỉ) nhưng chỉ 16.7% danh mục (a).
+- Kết luận chỉ đúng trong giới hạn của tỷ trọng xấp xỉ ở trên; cần dữ liệu vốn hóa / free-float thật để khẳng định. Không dùng phân tích này để đổi chiến lược.
+
+Chi tiết: `reports/out_of_sample/explain_tickers.csv` (mọi mã), `explain_periods.csv` (độ khớp từng giai đoạn). Log: `logs/experiments.csv`, experiment `m7b_explain`.
