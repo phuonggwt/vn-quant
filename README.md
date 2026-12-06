@@ -1,4 +1,6 @@
-# vn-quant — Danh mục VN30 kỷ luật, kiểm định ngoài mẫu trung thực
+# vn-quant — Kiểm định chiến lược định lượng trên rổ VN30
+
+*Momentum, phân bổ theo rủi ro và mô phỏng luật thị trường Việt Nam.*
 
 > **English summary.** A long-only, monthly-rebalanced equity strategy on the point-in-time VN30 universe
 > (Vietnam, HOSE), built as a 7-layer pipeline: data → signals (12-1 momentum, low volatility) → risk model

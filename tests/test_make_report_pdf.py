@@ -46,6 +46,26 @@ def test_gap_runs_only_multi_session_gaps():
     assert rp.gap_runs(nav, min_len=1) == [(d[0], d[2]), (d[3], d[7])]
 
 
+def test_parse_pytest_summary():
+    assert rp.parse_pytest_summary("....\n394 passed in 12.64s\n") == 394
+    assert rp.parse_pytest_summary("..\n10 passed, 2 warnings in 1.0s") == 10
+    with pytest.raises(ValueError, match="không đạt"):
+        rp.parse_pytest_summary("F.\n1 failed, 9 passed in 1.0s")
+    with pytest.raises(ValueError, match="không đạt"):
+        rp.parse_pytest_summary("E\n9 passed, 1 error in 1.0s")
+    with pytest.raises(ValueError, match="Thiếu số liệu"):
+        rp.parse_pytest_summary("no tests ran in 0.1s")
+
+
+def test_first_trade_date():
+    d = pd.bdate_range("2021-01-29", periods=3)
+    nav = pd.DataFrame({f"{k}_cost": [0.0, 0.0, 5.0] for k in rp.STRATS}, index=d)
+    nav.loc[d[1], "mom_erc_cost"] = 1.0
+    assert rp.first_trade_date(nav) == d[1]
+    with pytest.raises(ValueError, match="Thiếu số liệu"):
+        rp.first_trade_date(nav * 0)
+
+
 def test_page_overflow_stops():
     import matplotlib.pyplot as plt
     p = rp.Page(1, 1, "01/01/2026")

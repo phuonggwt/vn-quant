@@ -4,12 +4,17 @@ Chạy: python scripts/make_report_pdf.py [--preview-dir THƯ_MỤC]   (--previe
 
 - MỌI con số đọc từ file kết quả đã có (reports/*.csv, reports/*.md, config/*); không gõ tay. Thiếu số → dừng
   (ValueError "Thiếu số liệu: …"). Không chạy lại backtest, không đọc data/.
+- Số test tự động lấy bằng cách chạy toàn bộ pytest (khoảng 15 giây); có test không đạt → dừng.
+- Câu kết luận viết sẵn được kiểm tra với số liệu (hàm claim); không còn khớp → dừng.
 - Dàn trang: A4 dọc, lề 2 cm; nội dung tràn lề / ô bảng tràn cột → dừng (không tự cắt).
 - Chỉ dùng matplotlib (PdfPages), font Arial nhúng TrueType (đủ dấu tiếng Việt); bảng màu của scripts/tearsheet.py.
 """
 
 import argparse
+import json
+import math
 import re
+import subprocess
 import sys
 from datetime import date
 from pathlib import Path
@@ -34,7 +39,10 @@ from scripts.tearsheet import AXIS, BENCH_COLOR, GRID, INK, INK_2, SERIES  # noq
 
 OUT_PATH = ROOT / "reports" / "vn-quant_bao_cao.pdf"
 REPO_URL = "https://github.com/phuonggwt/vn-quant"
-PROJECT = "vn-quant · Danh mục VN30 kỷ luật"
+PROJECT = "vn-quant · Kiểm định chiến lược VN30"
+TITLE = "Kiểm định chiến lược định lượng trên rổ VN30"
+SUBTITLE = "Momentum, phân bổ theo rủi ro và mô phỏng luật thị trường Việt Nam"
+AUTHOR = "Nguyễn Thu Phương"
 SOURCE_NOTE = "Nguồn: CafeF, tính toán của tác giả."
 
 PAGE_W, PAGE_H = 8.27, 11.69            # A4, inch
@@ -93,6 +101,33 @@ def yaml_cfg(name: str) -> dict:
     need(path.exists(), str(path))
     with path.open(encoding="utf-8") as f:
         return yaml.safe_load(f)
+
+
+def first_trade_date(nav: pd.DataFrame) -> pd.Timestamp:
+    """Phiên khớp lệnh đầu tiên: phiên đầu có chi phí giao dịch > 0 ở bất kỳ chiến lược nào."""
+    cost = nav[[f"{k}_cost" for k in STRATS]]
+    traded = cost.index[(cost > 0).any(axis=1)]
+    need(len(traded) > 0, "phiên khớp lệnh đầu tiên")
+    return traded[0]
+
+
+def parse_pytest_summary(text: str) -> int:
+    """Số test đạt từ dòng tổng kết pytest; có test lỗi/hỏng hoặc không đọc được → dừng."""
+    last = [ln for ln in text.strip().splitlines() if ln.strip()][-1]
+    m = re.search(r"(\d+) passed", last)
+    need(m is not None, f"kết quả pytest ({last!r})")
+    if re.search(r"\d+ (failed|error|errors)\b", last):
+        raise ValueError(f"pytest có test không đạt: {last}")
+    return int(m.group(1))
+
+
+def count_passing_tests() -> int:
+    """Chạy toàn bộ pytest (không ghi cache) để lấy số test tự động — không gõ tay."""
+    res = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"], cwd=ROOT,
+                         capture_output=True, text=True, encoding="utf-8")
+    if res.returncode != 0:
+        raise ValueError(f"pytest không đạt (mã {res.returncode}):\n{res.stdout[-2000:]}")
+    return parse_pytest_summary(res.stdout)
 
 
 def to_float(s: str) -> float:
@@ -204,6 +239,16 @@ def load_numbers() -> dict:
     n["is_span"] = (is_nav.index[0], is_nav.index[-1])
     n["oos_span"] = (oos_nav.index[0], oos_nav.index[-1])
     n["is_nav"], n["oos_nav"] = is_nav, oos_nav
+    n["n_tests"] = count_passing_tests()
+    n["is_first_trade"] = first_trade_date(is_nav)
+    n["oos_first_trade"] = first_trade_date(oos_nav)
+    log = read_csv("logs/experiments.csv")
+    boot_runs = log[log["experiment"] == "m7c_bootstrap"]
+    need(len(boot_runs) == 1, "đúng 1 dòng log m7c_bootstrap")
+    bp = json.loads(boot_runs["params"].iloc[0])
+    n["boot_block"], n["boot_n"], n["boot_level"] = int(bp["block"]), int(bp["n_boot"]), float(bp["level"])
+    need(all(abs(n[("boot", "out_of_sample", k, "sharpe", "point")] - n[(k, "sharpe", "out_of_sample")]) < 1e-4
+             for k in STRATS), "bootstrap.csv khớp Sharpe ngoài mẫu")
     exch = read_csv("config/exchange_history.csv")
     n["exch_unverified"] = int((exch["source"] == "CẦN TRA").sum())
     n["missing_dates"] = list(read_csv("config/missing_sessions.csv")["date"])
@@ -355,7 +400,8 @@ class Page:
         pad = 0.05
         rh = size * 1.62 / 72
         self.advance(gap)
-        head_lines = [self.wrap(h, size, w - 2 * pad, "bold") for h, w in zip(header, widths)]
+        head_lines = [[ln for part in h.split("\n") for ln in self.wrap(part, size, w - 2 * pad, "bold")]
+                      for h, w in zip(header, widths)]          # "\n" trong tiêu đề: xuống dòng chủ động
         n_head = max(len(h) for h in head_lines)
         top = self.y
         self.advance(rh * n_head + 0.04)
@@ -550,6 +596,15 @@ def figure_pair(p: "Page", left: dict, right: dict, gaps: list[tuple], titles: t
 # ---------------------------------------------------------------------------
 
 
+def surv_gap(n: dict, k: str) -> float:
+    """Lợi suất năm hóa vũ trụ SAI − vũ trụ đúng (thí nghiệm thiên lệch sống sót)."""
+    return n[("surv", k, "wrong")] - n[("surv", k, "right")]
+
+
+def nav_start_note(n: dict) -> str:
+    return (f"NAV khởi đầu {dmy(n['is_span'][0])} (toàn tiền mặt), lệnh đầu tiên khớp {dmy(n['is_first_trade'])}.")
+
+
 def build(n: dict, created: str) -> list[plt.Figure]:
     total = 6
     pages = []
@@ -583,20 +638,21 @@ def build(n: dict, created: str) -> list[plt.Figure]:
     claim(n[("var_is", "gauss", 0.99)] > 0.01 and n[("var_is_p", "gauss", 0.99)] < 0.05,
           "VaR Gauss 99% bị bác trong mẫu")
     claim(all(n[("var_is_p", "hist", lv)] >= 0.05 for lv in (0.95, 0.99)), "VaR lịch sử đạt kiểm định Kupiec")
+    claim(0 < surv_gap(n, "core_ew") < surv_gap(n, "mom_erc"), "vũ trụ sai thổi phồng lợi suất, (a) ít hơn (c)")
+    claim(n[("cond", "lw")] < n[("cond", "sample")] < n[("cond", "ewma")], "thứ tự số điều kiện LW < mẫu < EWMA")
+    claim(n[("bias_mv", "ewma")] > 1 > n[("bias_mv", "lw")], "EWMA đánh giá thấp vol khi tối ưu, LW thì không")
 
     # ===== Trang 1 — Tóm tắt điều hành =====
     p = Page(1, total, created)
-    p.title("Danh mục VN30 kỷ luật: kiểm định ngoài mẫu trung thực",
-            "Báo cáo tóm tắt dự án nghiên cứu định lượng · Tác giả: Nguyễn Thu Phương")
+    p.title(TITLE, f"{SUBTITLE} · Tác giả: {AUTHOR}")
     p.h1("1. Tóm tắt điều hành")
-    p.para("Mục tiêu: kiểm tra một quy trình đầu tư định lượng đơn giản, mô phỏng đúng luật thị trường Việt Nam và "
-           "được thiết kế để chống thiên lệch: chỉ mua, tái cân bằng hằng tháng, ba chiến lược khai báo trước khi xem "
-           "kết quả. (a) chia đều cả rổ là cơ sở; (b) momentum 12-1 top "
-           f"{cfg['portfolio']['momentum_top_n']} mã, phân bổ ERC, nhắm vol {pc(cfg['risk_control']['target_vol'], 0)} "
-           "là ứng viên chính; (c) là (b) không nhắm vol.")
-    p.para(f"Phạm vi: rổ VN30 theo thời điểm (sàn HOSE). Trong mẫu {dmy(is_a)} → {dmy(is_b)} để thiết kế; ngoài mẫu "
-           f"{dmy(oos_a)} → {dmy(oos_b)}, bị niêm phong cho đến khi chạy đúng một lần. Kết quả sau phí, thuế và "
-           "luật giao dịch; Sharpe với lãi suất phi rủi ro 0.")
+    p.para("Tôi xây dựng và kiểm định một quy trình đầu tư định lượng cho rổ VN30: chỉ mua, tái cân bằng mỗi tháng, "
+           "mô phỏng luật giao dịch Việt Nam. Trước khi xem kết quả, tôi khai báo ba chiến lược. (a) Chia đều cả rổ, "
+           f"dùng làm mốc so sánh. (b) Chiến lược chính: chọn {cfg['portfolio']['momentum_top_n']} mã có đà tăng giá "
+           "(momentum) mạnh nhất, phân bổ sao cho mỗi mã đóng góp rủi ro như nhau, và giữ biến động quanh "
+           f"{pc(cfg['risk_control']['target_vol'], 0)}/năm. (c) Giống (b) nhưng không kiểm soát biến động.")
+    p.para(f"Tôi dùng giai đoạn {dmy(is_a)} → {dmy(is_b)} để thiết kế (trong mẫu). Giai đoạn {dmy(oos_a)} → "
+           f"{dmy(oos_b)} (ngoài mẫu) được niêm phong cho đến lần chạy duy nhất. Mọi kết quả đã trừ phí và thuế.")
     p.flow(["1 · Dữ liệu\nCafeF\nlàm sạch", "2 · Tín hiệu\nmomentum\nlow-vol", "3 · Rủi ro Σ\nLedoit–Wolf\nEWMA",
             "4 · Phân bổ\nchia đều\nERC, HRP", "5 · Kiểm soát\nnhắm vol\nVaR", "6 · Backtest\nluật thị\ntrường VN",
             "7 · Đánh giá\nDSR\nbootstrap"])
@@ -608,48 +664,64 @@ def build(n: dict, created: str) -> list[plt.Figure]:
     p.table(["Chiến lược", "Lợi suất trong mẫu (%/năm)", "Sharpe trong mẫu", "Max DD trong mẫu (%)",
              "Lợi suất ngoài mẫu (%/năm)", "Sharpe ngoài mẫu", "Max DD ngoài mẫu (%)"],
             rows, [2.25, 0.95, 0.8, 0.85, 0.95, 0.8, 0.85], ["left"] + ["right"] * 6,
-            note=f"Max DD: mức sụt giảm lớn nhất từ đỉnh. VN30INDEX là chỉ số giá (không gồm cổ tức); Sharpe ngoài mẫu "
-                 f"của chỉ số bị méo vì {n['vn30_gap_run']} phiên liên tiếp thiếu điểm được gộp thành một lợi suất.")
+            note=f"Max DD: mức sụt giảm lớn nhất từ đỉnh. {nav_start_note(n)} VN30INDEX là chỉ số giá (không gồm cổ "
+                 f"tức); Sharpe ngoài mẫu của chỉ số bị méo vì {n['vn30_gap_run']} phiên liên tiếp thiếu điểm được "
+                 "gộp thành một lợi suất.")
     p.h2("Ba kết luận then chốt")
     p.bullets([
-        f"Ứng viên chính (b) thất bại ngoài mẫu: {pc(S('mom_erc_vt', 'cagr', 'out_of_sample'))}/năm, Sharpe "
-        f"{vn(S('mom_erc_vt', 'sharpe', 'out_of_sample'))}, kém cơ sở (a) {vn(abs(100 * b_vs_a_oos))} điểm %/năm. "
-        f"Khoảng tin cậy 90% (bootstrap) của chênh lệch Sharpe (b) − (a) là "
-        f"{ci(n[diff_b + ('lo',)], n[diff_b + ('hi',)], vn)}, không chứa 0.",
-        f"Chia đều khó bị đánh bại: (a) có Sharpe ngoài mẫu cao nhất trong ba chiến lược "
-        f"({vn(S('core_ew', 'sharpe', 'out_of_sample'))}), phù hợp với DeMiguel, Garlappi & Uppal (2009) về danh "
-        "mục 1/N.",
-        f"Không chiến lược nào thắng chỉ số ngoài mẫu (VN30INDEX {pc(S('VN30', 'cagr', 'out_of_sample'))}/năm, dù là "
-        f"chỉ số giá). Deflated Sharpe trong mẫu chỉ {vn(min(dsrs), 2)}–{vn(max(dsrs), 2)} (ngưỡng 0,95) đã cảnh báo "
-        "trước rằng Sharpe trong mẫu chưa phân biệt được với may mắn do chọn lọc.",
+        "Chiến lược chính thất bại khi gặp dữ liệu mới: gần như không sinh lời "
+        f"({pc(S('mom_erc_vt', 'cagr', 'out_of_sample'))}/năm), trong khi chia đều cả rổ đạt "
+        f"{pc(S('core_ew', 'cagr', 'out_of_sample'))}/năm. Khoảng cách này khó là do ngẫu nhiên: khoảng tin cậy 90% "
+        "của chênh lệch Sharpe nằm hoàn toàn dưới 0.",
+        "Cách đơn giản nhất lại tốt nhất: chia đều có Sharpe ngoài mẫu cao nhất trong ba chiến lược "
+        f"({vn(S('core_ew', 'sharpe', 'out_of_sample'))}). Điều này khớp với nghiên cứu của DeMiguel, Garlappi & "
+        "Uppal (2009) về danh mục chia đều.",
+        "Không chiến lược nào thắng chỉ số VN30INDEX ngoài mẫu "
+        f"({pc(S('VN30', 'cagr', 'out_of_sample'))}/năm). Dấu hiệu đã có từ trước: chỉ số Deflated Sharpe, đo mức "
+        f"tin rằng kết quả trong mẫu không phải may mắn, chỉ đạt {vn(min(dsrs), 2)}–{vn(max(dsrs), 2)}, xa ngưỡng "
+        "0,95.",
     ])
+    p.h2("Điểm nổi bật về phương pháp")
+    p.bullets([
+        "Không nhìn trước tương lai: rổ VN30 được lấy đúng theo từng thời điểm. Nếu dùng danh sách cuối kỳ cho quá "
+        f"khứ, lợi suất bị thổi phồng thêm {pp(surv_gap(n, 'core_ew'))} đến {pp(surv_gap(n, 'mom_erc'))} điểm %/năm.",
+        f"Mô phỏng sát thực tế: lô {cfg['market']['lot_size']} cổ phiếu, giá trần/sàn, thanh toán "
+        f"T+{cfg['market']['settlement_days']}, phí và thuế, giới hạn khối lượng theo thanh khoản.",
+        "Khóa trước, chạy một lần: tham số được khóa bằng git tag pre-oos trước khi mở dữ liệu ngoài mẫu, và giai "
+        "đoạn này chỉ chạy đúng một lần.",
+        "Dữ liệu được kiểm soát: mọi lỗi dữ liệu CafeF phát hiện được đều được xử lý theo quy tắc và ghi lại; "
+        f"{vn(n['n_tests'], 0)} test tự động kiểm tra code.",
+    ])
+    p.para(f"Mã nguồn: {REPO_URL.removeprefix('https://')}", gap=0.1, weight="bold")
     pages.append(p)
 
     # ===== Trang 2 — Dữ liệu & kiểm soát chất lượng =====
     p = Page(2, total, created)
     p.h1("2. Dữ liệu và kiểm soát chất lượng")
-    p.para(f"Nguồn: file Excel tải thủ công từ CafeF — {n['dq_price_files']} file lịch sử giá sàn HOSE (mỗi file một "
-           "năm) và file \"Thống kê đặt lệnh\" của VN30INDEX, VNINDEX. Sau khi chuẩn hóa: "
-           f"{vn(n['dq_tickers'], 0)} mã, {vn(n['dq_sessions'], 0)} phiên, {vn(n['dq_rows'], 0)} dòng "
-           f"({iso_to_dmy(n['dq_range'])}). Rổ VN30 theo thời điểm, lịch sử sàn và sự kiện quyền bị sót được ghi "
-           "tay trong config/, mỗi dòng có cột nguồn.")
+    p.para("Với dữ liệu giá, một lỗi nhỏ có thể tạo ra khoản lãi hoặc lỗ không có thật. Vì vậy tôi coi làm sạch dữ "
+           "liệu là phần chính của dự án, không phải bước phụ.", weight="bold")
+    p.para(f"Tôi tải thủ công từ CafeF {n['dq_price_files']} file lịch sử giá sàn HOSE (mỗi năm một file) và số liệu "
+           f"hai chỉ số VN30INDEX, VNINDEX. Sau khi chuẩn hóa còn {vn(n['dq_tickers'], 0)} mã, "
+           f"{vn(n['dq_sessions'], 0)} phiên và {vn(n['dq_rows'], 0)} dòng dữ liệu ({iso_to_dmy(n['dq_range'])}). "
+           "Thành phần rổ VN30 theo thời gian, lịch sử chuyển sàn và các sự kiện quyền bị thiếu được tôi ghi tay, "
+           "kèm nguồn cho từng dòng.")
     p.h2("Nguyên tắc xử lý")
     p.bullets([
-        "Không sửa, không đoán số liệu nguồn. Ô sai được cách ly theo ô (đặt NaN, lưu giá trị gốc và lý do); "
-        f"{vn(n['dq_quar'], 0)} dòng có ô giá mở/cao/thấp bị cách ly, giá đóng cửa vẫn giữ.",
-        "Giá điều chỉnh chỉ dùng để tính lợi suất; giá thô dùng cho trần/sàn, lô, bước giá. Không điền (ffill) giá "
-        "hay lợi suất; phiên quay lại sau tạm ngừng mang lợi suất gộp.",
-        "Giá tham chiếu cuối cùng (ref_final) mặc định suy từ cột \"Giá điều chỉnh\"; khi giá đóng cửa vượt biên "
-        f"độ ±{pc(cfg['market']['price_limit']['HOSE'], 0)} theo nguồn này mà nằm trong biên độ theo nguồn kia, biên độ làm trọng tài ({vn(n['dq_arb'], 0)} "
-        "phiên được đổi nguồn).",
+        "Không sửa, không đoán dữ liệu gốc. Ô sai được cách ly và để trống, kèm giá trị gốc và lý do. Có "
+        f"{vn(n['dq_quar'], 0)} dòng bị cách ly giá mở cửa/cao/thấp; giá đóng cửa vẫn giữ.",
+        "Giá điều chỉnh chỉ dùng để tính lợi suất; trần/sàn, lô và bước giá dùng giá thực tế. Tôi không tự điền "
+        "giá còn thiếu; phiên giao dịch lại sau tạm ngừng mang lợi suất của cả quãng ngừng.",
+        "Giá tham chiếu mặc định lấy từ cột \"Giá điều chỉnh\" của CafeF. Khi giá đóng cửa vượt biên độ "
+        f"±{pc(cfg['market']['price_limit']['HOSE'], 0)} theo nguồn này nhưng hợp lệ theo nguồn kia, tôi dùng biên "
+        f"độ để chọn nguồn đúng: {vn(n['dq_arb'], 0)} phiên được đổi.",
     ])
     p.h2("Phát hiện về dữ liệu CafeF")
     mwg = n["mwg"]
     p.table(["Phát hiện", "Bằng chứng", "Cách xử lý"], [
         ["Cột \"Thay đổi\" nhiễu hàng loạt", f"{vn(n['dq_ev_a'], 0)} \"sự kiện\" giả; mã VN30 TB "
                                              f"{vn(n['dq_vn30_a'], 1)} sự kiện/mã/năm", "Không dùng làm nguồn chính"],
-        ["Nguồn \"Giá điều chỉnh\"", f"{vn(n['dq_ev_b'], 0)} sự kiện; ref_final: {vn(n['dq_vn30_f'], 1)} sự "
-                                     "kiện/mã VN30/năm", "Nguồn chính + trọng tài biên độ"],
+        ["Nguồn \"Giá điều chỉnh\"", f"{vn(n['dq_ev_b'], 0)} sự kiện; sau kiểm chứng: {vn(n['dq_vn30_f'], 1)} sự "
+                                     "kiện/mã VN30/năm", "Nguồn chính, đối chiếu biên độ"],
         [f"Sự kiện bị cả hai nguồn sót", f"MWG {dmy(mwg['ex_date'])}: cổ tức {vn(float(mwg['cash_per_share']), 0)}đ"
                                          f" + cổ phiếu {vn(100 * float(mwg['stock_ratio']), 0)}%",
          "Ghi tay, nguồn VSD"],
@@ -661,58 +733,67 @@ def build(n: dict, created: str) -> list[plt.Figure]:
                                        + "; ".join(dmy(d) for d in n["missing_dates"]),
          "Khai báo; phiên kế tiếp gộp lợi suất"],
     ], [1.85, 2.75, 2.09], ["left", "left", "left"], size=8.4)
-    p.para("Mọi quyết định xử lý (phương án đã cân nhắc, bằng chứng, lý do chọn) được ghi trong "
-           "docs/NHAT_KY_DU_AN.md; chi tiết số liệu trong reports/data_quality.md.", size=9, color=INK_2, gap=0.12)
-    p.h2("Vì sao điều này quan trọng")
-    p.para("Một sự kiện quyền bị sót (như MWG: chia cổ phiếu "
-           f"{vn(100 * float(mwg['stock_ratio']), 0)}% làm giá tham chiếu giảm khoảng "
-           f"{pc(1 - 1 / (1 + float(mwg['stock_ratio'])), 0)} trong một phiên) sẽ thành một \"cú sập\" giả trong lợi suất, làm sai tín hiệu momentum, độ biến động và kết quả backtest. Ngược "
-           "lại, dùng nguyên cột \"Thay đổi\" sẽ tạo hàng chục nghìn điều chỉnh giá giả.")
+    p.para("Mọi quyết định xử lý dữ liệu, gồm các phương án đã cân nhắc, bằng chứng và lý do chọn, đều được ghi "
+           "trong nhật ký dự án.", size=9, color=INK_2, gap=0.12)
+    p.h2("Một ví dụ cụ thể")
+    p.para(f"Ngày {dmy(mwg['ex_date'])}, MWG chia cổ phiếu {vn(100 * float(mwg['stock_ratio']), 0)}%, nên giá tham "
+           f"chiếu giảm khoảng {pc(1 - 1 / (1 + float(mwg['stock_ratio'])), 0)}. Cả hai nguồn của CafeF đều bỏ sót "
+           "sự kiện này. Nếu không sửa, dữ liệu sẽ có một \"cú sập\" giả, làm sai tín hiệu momentum, độ biến động và "
+           "kết quả backtest. Ngược lại, tin hoàn toàn vào cột \"Thay đổi\" sẽ tạo ra hàng chục nghìn điều chỉnh "
+           "giá không có thật.")
     pages.append(p)
 
     # ===== Trang 3 — Phương pháp =====
     p = Page(3, total, created)
     sc, pcf, rc, mk, bt, rk = (cfg[k] for k in ("signals", "portfolio", "risk_control", "market", "backtest", "risk"))
     p.h1("3. Phương pháp")
-    p.h2("Tín hiệu và đánh giá IC")
-    p.para(f"Momentum 12-1: lợi suất tích lũy từ phiên t−{sc['momentum']['lookback']} đến t−{sc['momentum']['skip']}. "
-           f"Low-vol: −độ lệch chuẩn lợi suất ngày {sc['low_vol']['window']} phiên. Cần tối thiểu {sc['min_obs']} lợi "
-           "suất hợp lệ; chuẩn hóa hạng → z-score trong rổ. Tham số cố định, không tối ưu. IC = tương quan hạng "
-           "Spearman giữa tín hiệu cuối tháng và lợi suất tháng sau.")
+    p.para(f"Với chưa đến {vn(math.ceil((is_b - is_a).days / 365.25), 0)} năm dữ liệu thiết kế, mô hình càng nhiều "
+           "tham số càng dễ \"học thuộc\" nhiễu. Vì vậy tôi chọn các phương pháp đơn giản, cố định tham số từ đầu và "
+           "không tối ưu theo kết quả.", weight="bold")
+    p.h2("Tín hiệu và cách đo sức dự báo")
+    p.para(f"Tôi dùng hai tín hiệu quen thuộc. Momentum 12-1 đo lợi suất từ {sc['momentum']['lookback']} đến "
+           f"{sc['momentum']['skip']} phiên trước, tức 12 tháng và bỏ tháng gần nhất. Low-vol ưu tiên mã có biến động "
+           f"thấp trong {sc['low_vol']['window']} phiên. Mỗi mã cần ít nhất {sc['min_obs']} phiên dữ liệu hợp lệ. Để "
+           "đo sức dự báo, tôi dùng hệ số thông tin (IC): tương quan hạng giữa tín hiệu cuối tháng và lợi suất tháng "
+           "sau.")
     ic = lambda s, side: (f"{vn(n[('ic', s, 'mean', side)], 3)} (t = {vn(n[('ic', s, 't_stat', side)])}, "  # noqa: E731
                           f"{int(n[('ic', s, 'n', side)])} tháng)")
     p.table(["Tín hiệu", "IC TB trong mẫu", "IC TB ngoài mẫu"],
             [["Momentum 12-1", ic("momentum", "in_sample"), ic("momentum", "out_of_sample")],
              ["Low-vol", ic("low_vol", "in_sample"), ic("low_vol", "out_of_sample")]],
             [1.6, 2.5, 2.5], ["left", "right", "right"],
-            note="Cả hai tín hiệu đều không có ý nghĩa thống kê ở cả hai giai đoạn.")
-    p.h2("Mô hình rủi ro Σ")
-    p.para(f"Cửa sổ {rk['window']} phiên. Ledoit–Wolf co về tương quan không đổi cho tầng phân bổ: số điều kiện TB "
-           f"{vn(n[('cond', 'lw')], 1)} so với {vn(n[('cond', 'sample')], 1)} (ma trận mẫu) và "
-           f"{vn(n[('cond', 'ewma')], 1)} (EWMA). EWMA (λ = {vn(rk['ewma_lambda'], 2)}) chỉ dùng để đo vol danh mục "
-           "cho nhắm vol: nếu dùng để tối ưu, nó bị khai thác nhiễu — danh mục phương sai tối thiểu theo EWMA có "
-           f"bias ratio {vn(n[('bias_mv', 'ewma')], 3)} (vol thực/vol dự báo) so với "
-           f"{vn(n[('bias_mv', 'lw')], 3)} của Ledoit–Wolf.")
+            note="Trong ngoặc: thống kê t và số tháng. Cả hai tín hiệu đều không có ý nghĩa thống kê ở cả hai giai "
+                 "đoạn (|t| dưới 2).")
+    p.h2("Mô hình rủi ro")
+    p.para(f"Ma trận hiệp phương sai được ước lượng trên {rk['window']} phiên gần nhất. Ma trận mẫu thông thường kém "
+           f"ổn định (số điều kiện trung bình {vn(n[('cond', 'sample')], 1)}), nên khi phân bổ tôi dùng Ledoit–Wolf, "
+           f"co về tương quan không đổi ({vn(n[('cond', 'lw')], 1)}). EWMA (λ = {vn(rk['ewma_lambda'], 2)}) phản ứng "
+           f"nhanh hơn nhưng nhiễu hơn nhiều ({vn(n[('cond', 'ewma')], 1)}), nên tôi chỉ dùng nó để đo biến động danh "
+           "mục. Khi dùng EWMA để tối ưu, danh mục phương sai tối thiểu có biến động thực bằng "
+           f"{vn(n[('bias_mv', 'ewma')], 3)} lần dự báo; với Ledoit–Wolf tỷ lệ này là {vn(n[('bias_mv', 'lw')], 3)}.")
     p.h2("Phân bổ và kiểm soát rủi ro")
     p.bullets([
-        f"Chia đều, nghịch đảo vol, ERC (đóng góp rủi ro bằng nhau), HRP (López de Prado 2016); long-only, trần "
-        f"{pc(pcf['max_weight'], 0)}/mã. Chiến lược chọn trước: core chia đều và momentum ERC.",
-        f"Nhắm vol: exposure = min(1, {pc(rc['target_vol'], 0)} / vol dự báo EWMA), phần còn lại giữ tiền mặt "
-        "(lợi suất 0, giả định thận trọng), không đòn bẩy.",
-        f"VaR 1 ngày: VaR Gauss bị bác ở mức 99% do đuôi dày (tỷ lệ vượt {pc(n[('var_is', 'gauss', 0.99)])} so với "
-        f"1%, p Kupiec {pval(n[('var_is_p', 'gauss', 0.99)])}); VaR lịch sử đạt kiểm định (tỷ lệ vượt "
-        f"{pc(n[('var_is', 'hist', 0.95)])} / {pc(n[('var_is', 'hist', 0.99)])} ở mức 95% / 99%, trong mẫu).",
+        "Tôi so sánh bốn cách phân bổ: chia đều, nghịch đảo biến động, đóng góp rủi ro bằng nhau (ERC) và HRP "
+        f"(López de Prado 2016). Tất cả chỉ mua, tối đa {pc(pcf['max_weight'], 0)} mỗi mã. Trước khi kiểm định, tôi "
+        "chọn chia đều và ERC.",
+        f"Nhắm biến động: tỷ trọng cổ phiếu = min(1; {pc(rc['target_vol'], 0)} / biến động dự báo). Phần còn lại "
+        "giữ tiền mặt với lợi suất 0 (giả định thận trọng); không vay ký quỹ.",
+        "Rủi ro 1 ngày (VaR): giả định phân phối chuẩn đánh giá thấp rủi ro đuôi. Ở mức 99%, tỷ lệ ngày lỗ vượt "
+        f"VaR là {pc(n[('var_is', 'gauss', 0.99)])} thay vì 1% (kiểm định Kupiec bác, p "
+        f"{pval(n[('var_is_p', 'gauss', 0.99)])}). VaR lịch sử đạt kiểm định, với tỷ lệ vượt "
+        f"{pc(n[('var_is', 'hist', 0.95)])} và {pc(n[('var_is', 'hist', 0.99)])} ở mức 95% và 99% (trong mẫu).",
     ])
     p.h2("Luật thị trường Việt Nam trong backtest")
     fees = mk["fees"]
     p.table(["Quy tắc", "Mô phỏng"], [
         ["Lô giao dịch", f"{mk['lot_size']} cổ phiếu, làm tròn xuống"],
-        ["Trần / sàn", "Không mua ở giá trần, không bán ở giá sàn (giá thô + giá tham chiếu)"],
+        ["Trần / sàn", "Không mua khi giá đóng cửa bằng giá trần, không bán khi bằng giá sàn"],
         ["Thanh toán", f"T+{mk['settlement_days']}: mua ngày T, bán được từ T+{mk['settlement_days']}"],
         ["Phí, thuế, trượt giá", f"Phí {pc(fees['buy_fee'])} mua / {pc(fees['sell_fee'])} bán; thuế bán "
                                  f"{pc(fees['sell_tax'])}; trượt {pc(bt['slippage'])} mỗi chiều"],
-        ["Thanh khoản", f"Mỗi mã mỗi phiên ≤ {pc(mk['liquidity']['max_pct_adv'], 0)} × ADV "
-                        f"{mk['liquidity']['adv_window']} phiên; thử lại {bt['retry_sessions']} phiên"],
+        ["Thanh khoản", f"Mỗi mã mỗi phiên tối đa {pc(mk['liquidity']['max_pct_adv'], 0)} khối lượng giao dịch "
+                        f"bình quân {mk['liquidity']['adv_window']} phiên; phần chưa khớp thử lại tối đa "
+                        f"{bt['retry_sessions']} phiên"],
         ["Thời điểm", "Tín hiệu ở đóng cửa cuối tháng, khớp ở đóng cửa phiên đầu tháng sau"],
     ], [1.7, 4.99], ["left", "left"], size=8.6)
     pages.append(p)
@@ -720,14 +801,17 @@ def build(n: dict, created: str) -> list[plt.Figure]:
     # ===== Trang 4 — Kết quả =====
     p = Page(4, total, created)
     p.h1("4. Kết quả")
+    p.para("Hai hình dưới đặt kết quả trong mẫu cạnh kết quả khi gặp dữ liệu mới. Tôi trình bày chi phí riêng, vì "
+           "khi tín hiệu yếu, chi phí giao dịch có thể quyết định lãi hay lỗ.", weight="bold")
     nav_is, nav_oos = nav_series(n["is_nav"]), nav_series(n["oos_nav"])
     gaps = gap_runs(n["oos_nav"])
     t_is = f"Trong mẫu {dmy(is_a)} → {dmy(is_b)}"
     t_oos = f"Ngoài mẫu {dmy(oos_a)} → {dmy(oos_b)}"
     p.advance(0.08)
     figure_pair(p, nav_is, nav_oos, gaps, (t_is + " (trục log)", t_oos), "NAV (tỷ đồng)", logy=True)
-    p.caption(next(fig_no), "NAV sau chi phí, vốn đầu 10 tỷ đồng mỗi giai đoạn. Chỉ số là chỉ số giá (không gồm cổ "
-                            "tức); qua vùng xám chỉ số được nối thẳng.")
+    p.caption(next(fig_no), "NAV sau chi phí, vốn đầu 10 tỷ đồng mỗi giai đoạn. " + nav_start_note(n)
+              + f" Ngoài mẫu: NAV khởi đầu {dmy(oos_a)}, lệnh đầu tiên khớp {dmy(n['oos_first_trade'])}. Chỉ số là "
+                "chỉ số giá (không gồm cổ tức); qua vùng xám chỉ số được nối thẳng.")
     p.advance(0.12)
     dd = lambda d: {k: 100 * (s / s.cummax() - 1) for k, s in d.items()}  # noqa: E731
     figure_pair(p, dd(nav_is), dd(nav_oos), gaps, (t_is, t_oos), "Drawdown (%)")
@@ -735,24 +819,29 @@ def build(n: dict, created: str) -> list[plt.Figure]:
     p.h2("Chi phí và vòng quay")
     rows = []
     for k in STRATS:
-        rows.append([LABEL[k]] + [f(S(k, m, side)) for m, f in (("turnover_ann", lambda x: pc(x, 0)),
-                                                                ("cost_ann", pc)) for side in ("in_sample", "out_of_sample")]
-                    + [vn(100 * (S(k, "gross_cagr", side) - S(k, "net_cagr", side))) for side in ("in_sample", "out_of_sample")])
-    p.table(["Chiến lược", "Vòng quay trong mẫu", "Vòng quay ngoài mẫu", "Chi phí trong mẫu",
-             "Chi phí ngoài mẫu", "Chi phí ăn trong mẫu", "Chi phí ăn ngoài mẫu"],
-            rows, [1.7, 0.83, 0.83, 0.83, 0.83, 0.83, 0.83], ["left"] + ["right"] * 6,
-            note="Đơn vị: vòng quay và chi phí tính theo %NAV/năm; \"chi phí ăn\" tính theo điểm %/năm (lợi suất năm "
-                 "hóa trước chi phí trừ sau chi phí, cùng luật giao dịch). Vòng quay một chiều, không tính lần xây danh "
-                 "mục đầu.")
-    p.para(f"Momentum có vòng quay gấp khoảng {vn(S('mom_erc', 'turnover_ann', 'in_sample') / S('core_ew', 'turnover_ann', 'in_sample'), 1)} "
-           "lần chia đều (trong mẫu); chi phí vì vậy ăn khoảng 1 điểm %/năm hoặc hơn của momentum, trong khi chỉ "
-           "vài phần mười điểm % của chia đều.", gap=0.12)
+        for side, lab in (("in_sample", "Trong mẫu"), ("out_of_sample", "Ngoài mẫu")):
+            rows.append([LABEL[k] if side == "in_sample" else "", lab, pc(S(k, "turnover_ann", side), 0),
+                         pc(S(k, "cost_ann", side)), vn(100 * (S(k, "gross_cagr", side) - S(k, "net_cagr", side)))])
+    p.table(["Chiến lược", "Giai đoạn", "Vòng quay\n(%/năm)", "Chi phí\n(%NAV/năm)", "Mất do chi phí\n(điểm %/năm)"],
+            rows, [1.9, 1.0, 1.15, 1.25, 1.7], ["left", "left", "right", "right", "right"], size=8.4,
+            note="\"Mất do chi phí\": lợi suất năm hóa trước chi phí trừ lợi suất sau chi phí. Vòng quay tính một "
+                 "chiều, không gồm lần xây danh mục đầu tiên.")
+    p.para("Momentum thay đổi danh mục nhiều gấp khoảng "
+           f"{vn(S('mom_erc', 'turnover_ann', 'in_sample') / S('core_ew', 'turnover_ann', 'in_sample'), 1)} lần chia "
+           "đều (trong mẫu). Vì vậy chi phí lấy đi khoảng 1 điểm %/năm hoặc hơn của momentum, nhưng chỉ vài phần mười "
+           "điểm % của chia đều.", gap=0.12)
     pages.append(p)
 
     # ===== Trang 5 — Độ tin cậy =====
     p = Page(5, total, created)
     p.h1("5. Độ tin cậy của kết quả")
+    p.para("Một con số backtest chỉ có ý nghĩa khi biết nó chắc chắn đến đâu. Tôi kiểm tra theo bốn hướng: số lần "
+           "thử, dao động thống kê, độ nhạy với chi phí, và thiên lệch do chọn sai danh sách mã.", weight="bold")
     p.h2("Deflated Sharpe và bootstrap khối")
+    n_trials = int(n[("core_ew", "dsr", "n_trials")])
+    p.para(f"Deflated Sharpe (DSR) cho biết mức tin rằng Sharpe tốt không phải do may mắn sau {n_trials} lần thử; "
+           f"cần từ 0,95 trở lên. Bootstrap khối lấy mẫu lại chuỗi lợi suất theo từng khối {n['boot_block']} phiên, "
+           f"{vn(n['boot_n'], 0)} lần, để ước lượng khoảng tin cậy (KTC) {pc(n['boot_level'], 0)}.")
     rows = []
     for k in STRATS:
         b = lambda side, m, c: n[("boot", side, k, m, c)]  # noqa: E731
@@ -763,34 +852,42 @@ def build(n: dict, created: str) -> list[plt.Figure]:
     for pair, lab in (("mom_erc_vt-core_ew", "Chênh lệch Sharpe (b) − (a)"), ("mom_erc-core_ew", "Chênh lệch Sharpe (c) − (a)")):
         rows.append([lab, "—", ci(n[("boot", "in_sample", pair, "lo")], n[("boot", "in_sample", pair, "hi")], vn),
                      ci(n[("boot", "out_of_sample", pair, "lo")], n[("boot", "out_of_sample", pair, "hi")], vn), "—"])
-    p.table(["Chiến lược", f"DSR (N = {int(n[('core_ew', 'dsr', 'n_trials')])})", "KTC 90% Sharpe trong mẫu",
-             "KTC 90% Sharpe ngoài mẫu", "KTC 90% lợi suất ngoài mẫu (%/năm)"],
+    lv = pc(n["boot_level"], 0)
+    his = [n[k] for k in n if isinstance(k, tuple) and k[0] == "boot" and k[-1] == "hi"
+           and k[:3] != diff_b]
+    claim(len(his) == 2 * 3 * 2 + 2 + 1 and all(h > 0 for h in his),
+          "KTC (b) − (a) ngoài mẫu là KTC duy nhất nằm hẳn dưới 0")
+    p.table(["Chiến lược", f"DSR (N = {n_trials})", f"KTC {lv} Sharpe trong mẫu",
+             f"KTC {lv} Sharpe ngoài mẫu", f"KTC {lv} lợi suất ngoài mẫu (%/năm)"],
             rows, [2.3, 0.85, 1.2, 1.2, 1.3], ["left"] + ["right"] * 4, bold_rows=(3,),
-            note="DSR (Bailey & López de Prado 2014): xác suất Sharpe thật vượt Sharpe lớn nhất kỳ vọng do may mắn "
-                 "trong N lần thử, N đếm từ nhật ký thử nghiệm; cần ≥ 0,95. Bootstrap khối vòng, khối 21 phiên, 5000 "
-                 "lần, seed cố định, ba chiến lược dùng chung chỉ số khối. Bootstrap chạy sau OOS trên NAV đã có.")
-    p.h2("Độ nhạy phí và thí nghiệm thiên lệch sống sót (trong mẫu)")
-    surv = lambda k: n[("surv", k, "wrong")] - n[("surv", k, "right")]  # noqa: E731
+            note="Hàng in đậm: khoảng tin cậy duy nhất nằm hẳn dưới 0. DSR theo Bailey & López de Prado (2014); số "
+                 "lần thử đếm từ nhật ký thử nghiệm. Bootstrap khối vòng, cố định nguồn ngẫu nhiên để tái lập được; ba "
+                 "chiến lược dùng chung các khối nên chênh lệch giữa chúng được đo đúng. Bootstrap chạy sau khi đã có "
+                 "kết quả ngoài mẫu, trên chuỗi NAV sẵn có.")
+    p.h2("Độ nhạy phí và thiên lệch do chọn sai danh sách mã (trong mẫu)")
+    surv = lambda k: surv_gap(n, k)  # noqa: E731
     p.table(["Chiến lược", "Lợi suất phí ×0 (%/năm)", "Phí ×1 (%/năm)", "Phí ×3 (%/năm)", "Vũ trụ sai − đúng (điểm %/năm)"],
             [[LABEL[k], pc(n[("cost", k, 0.0)]), pc(n[("cost", k, 1.0)]), pc(n[("cost", k, 3.0)]),
               pp(surv(k)) if k != "mom_erc_vt" else "—"] for k in STRATS],
             [2.3, 1.05, 1.05, 1.05, 1.24], ["left"] + ["right"] * 4,
-            note="Phí ×k: nhân phí môi giới và trượt giá, thuế bán giữ nguyên (×0 bỏ cả thuế). Vũ trụ sai: rổ VN30 "
-                 "cuối kỳ áp ngược cho quá khứ — minh họa lỗi, không phải chiến lược.")
+            note="Phí ×k: nhân phí môi giới và trượt giá với k, thuế bán giữ nguyên (×0 bỏ cả thuế). Vũ trụ sai: dùng "
+                 "danh sách VN30 cuối kỳ cho cả quá khứ, để đo mức thổi phồng; đây không phải một chiến lược.")
     p.h2("Khóa trước khi xem dữ liệu ngoài mẫu")
     p.bullets([
-        f"Code và tham số khóa tại git tag pre-oos (commit {n['tag_commit'][:7]}), đã đẩy lên GitHub trước khi chạy. "
-        "Script ngoài mẫu từ chối chạy nếu code khác tag, có thay đổi chưa commit, hoặc đã từng chạy.",
-        f"Giai đoạn {iso_to_dmy(n['oos_period'])} chạy đúng 1 lần ({dmy(n['oos_run'])}), {n['oos_rebal']} lần tái cân "
-        "bằng; kết quả ghi nguyên trạng. Mọi lần chạy, kể cả kết quả xấu, đều ghi vào logs/experiments.csv.",
+        "Trước khi mở dữ liệu ngoài mẫu, tôi khóa toàn bộ code và tham số bằng git tag pre-oos (commit "
+        f"{n['tag_commit'][:7]}) và đẩy lên GitHub. Script ngoài mẫu tự từ chối chạy nếu code khác bản đã khóa, "
+        "có thay đổi chưa lưu, hoặc đã từng chạy.",
+        f"Giai đoạn {iso_to_dmy(n['oos_period'])} được chạy đúng một lần ({dmy(n['oos_run'])}), gồm {n['oos_rebal']} "
+        "lần tái cân bằng. Kết quả được giữ nguyên. Mọi lần chạy, kể cả lần cho kết quả xấu, đều được ghi vào "
+        "nhật ký thử nghiệm.",
     ])
-    p.h2("Giải thích sau OOS (mô tả, xấp xỉ)")
-    p.para("Vì sao (a) thua VN30INDEX? Dữ liệu không có vốn hóa nên tỷ trọng chỉ số được xấp xỉ bằng hồi quy "
-           f"(R² {vn(n['expl_r2_min'], 3)}–{vn(n['expl_r2_max'], 3)} theo giai đoạn rổ). Năm mã đóng góp lớn nhất vào "
-           f"chỉ số ({', '.join(n['expl_top_names'])}) chiếm khoảng {pc(n['expl_top_idx'], 1)} chỉ số nhưng chỉ "
-           f"{pc(n['expl_top_a'], 1)} danh mục chia đều. Kết quả phù hợp về hướng với giả thuyết \"thiếu tỷ trọng ở "
-           "các mã vốn hóa lớn tăng mạnh\", nhưng độ lớn từ mô hình không đáng tin; phân tích không dùng để đổi "
-           "chiến lược.")
+    p.h2("Giải thích sau khi chạy ngoài mẫu (mô tả, xấp xỉ)")
+    p.para("Vì sao chia đều thua VN30INDEX? Tôi không có dữ liệu vốn hóa, nên ước lượng tỷ trọng chỉ số bằng hồi quy "
+           f"(R² {vn(n['expl_r2_min'], 3)}–{vn(n['expl_r2_max'], 3)} theo từng giai đoạn của rổ). Năm mã đóng góp "
+           f"nhiều nhất cho chỉ số ({', '.join(n['expl_top_names'])}) chiếm khoảng {pc(n['expl_top_idx'], 1)} chỉ "
+           f"số, nhưng chỉ {pc(n['expl_top_a'], 1)} danh mục chia đều. Điều này phù hợp về hướng với giả thuyết: "
+           "chia đều nắm quá ít các mã vốn hóa lớn tăng mạnh. Tuy vậy, độ lớn từ mô hình không đáng tin, và tôi không "
+           "dùng phân tích này để sửa chiến lược.")
     pages.append(p)
 
     # ===== Trang 6 — Giới hạn, hướng phát triển, tái lập =====
@@ -798,22 +895,28 @@ def build(n: dict, created: str) -> list[plt.Figure]:
     p.h1("6. Giới hạn, hướng phát triển và cách tái lập")
     p.h2("Giả định và giới hạn đã biết")
     p.bullets([
-        "Chỉ số so sánh là chỉ số giá (không gồm cổ tức) trong khi chiến lược tính cổ tức → so sánh với chỉ số thiên "
-        "lệch có lợi cho chiến lược; so sánh công bằng là với (a).",
-        f"Cổ tức tái đầu tư ngay, không trừ thuế cổ tức {pc(fees['dividend_tax'], 0)}; tiền mặt lợi suất 0.",
-        "Khớp lệnh tại giá đóng cửa với số cổ phiếu tính bằng chính giá đó (lý tưởng hóa); trượt giá cố định, không "
-        "mô hình tác động giá.",
-        f"{n['exch_unverified']} mã có lịch sử sàn chưa xác minh (\"CẦN TRA\") và một số giá đóng cửa CafeF nghi sai "
-        "chưa cách ly — có thể làm sai cờ trần/sàn.",
+        "Chỉ số so sánh là chỉ số giá, không gồm cổ tức, trong khi chiến lược có tính cổ tức. Vì vậy so sánh với chỉ "
+        "số nghiêng về phía có lợi cho chiến lược; so sánh công bằng hơn là với (a).",
+        f"Cổ tức được tái đầu tư ngay, chưa trừ thuế cổ tức {pc(fees['dividend_tax'], 0)}; tiền mặt có lợi suất 0.",
+        "Lệnh khớp tại giá đóng cửa, với số cổ phiếu tính bằng chính giá đó (lý tưởng hóa). Trượt giá cố định, chưa "
+        "mô hình hóa tác động của lệnh lên giá.",
+        f"{n['exch_unverified']} mã có lịch sử chuyển sàn chưa xác minh, và một số giá đóng cửa CafeF nghi sai chưa "
+        "được cách ly. Hai điểm này có thể làm sai việc nhận diện giá trần/sàn.",
         f"Giai đoạn ngắn ({vn((is_b - is_a).days / 365.25, 1)} năm trong mẫu, {vn((oos_b - oos_a).days / 365.25, 1)} "
-        "năm ngoài mẫu) → khoảng tin cậy rộng. Phần giải thích sau OOS là xấp xỉ.",
+        "năm ngoài mẫu) nên khoảng tin cậy rộng. Phần giải thích sau khi chạy ngoài mẫu chỉ là xấp xỉ.",
     ])
-    p.h2("Hướng phát triển (mọi thay đổi từ đây là \"sau OOS\")")
+    p.h2("Hướng phát triển (sau OOS, tức sau khi đã dùng dữ liệu ngoài mẫu)")
     p.bullets([
-        "Báo cáo tài chính có ngày công bố (point-in-time) → nhân tố giá trị, chất lượng.",
+        "Dùng báo cáo tài chính theo đúng ngày công bố để thêm nhân tố giá trị và chất lượng.",
         "Giảm vòng quay: vùng đệm khi đổi mã, tái cân bằng theo ngưỡng; kết hợp nhiều nhân tố.",
-        "Forward test từ 12/2026 với tham số khóa trước — nguồn bằng chứng ngoài mẫu mới, vì giai đoạn 2025–11/2026 "
-        "đã được dùng.",
+        "Kiểm tra tiếp trên dữ liệu thực từ 12/2026 với tham số khóa trước. Đây là nguồn bằng chứng ngoài mẫu mới duy "
+        "nhất, vì giai đoạn 2025 → 11/2026 đã được dùng.",
+    ])
+    p.h2("Điều tôi học được")
+    p.bullets([
+        "Dữ liệu là phần khó nhất của dự án, khó hơn nhiều so với viết chiến lược.",
+        "Kết quả đẹp trong mẫu chưa nói lên điều gì nếu chưa được kiểm tra trên dữ liệu ngoài mẫu.",
+        "Khi tín hiệu yếu, chi phí và vòng quay quyết định kết quả nhiều hơn bản thân tín hiệu.",
     ])
     p.h2("Cách tái lập")
     p.para("1) Tải thủ công từ CafeF: lịch sử giá sàn HOSE theo năm → data/raw/cafef/; \"Thống kê đặt lệnh\" của "
@@ -845,7 +948,7 @@ def main() -> None:
                          "axes.unicode_minus": False})
     created = date.today().strftime("%d/%m/%Y")
     figs = build(load_numbers(), created)
-    with PdfPages(OUT_PATH, metadata={"Title": "vn-quant — Danh mục VN30 kỷ luật", "Author": "",
+    with PdfPages(OUT_PATH, metadata={"Title": f"vn-quant — {TITLE}", "Author": AUTHOR,
                                       "Subject": "Báo cáo dự án nghiên cứu định lượng"}) as pdf:
         for f in figs:
             pdf.savefig(f)
