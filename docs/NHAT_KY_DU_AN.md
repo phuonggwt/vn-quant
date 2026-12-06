@@ -487,3 +487,59 @@ Vũ trụ SAI: 30 mã VN30 tại 2024-12-31 áp ngược cho mọi tháng từ 0
 - Kết quả 7a KHÔNG đổi ứng viên hay tham số: (b) vẫn là ứng viên chính đã khai báo; mốc 7 chạy ngoài mẫu cả 3 chiến lược.
 - DSR thấp nghĩa là kết quả ngoài mẫu là bằng chứng chính; cần đọc nó với kỳ vọng thấp.
 - Chạy lại `scripts/backtest_report.py` sau khi chuyển sang `src/pipeline.py`: `nav.csv`, `trades.csv`, `blocked.csv`, `orders.csv`, `reconciliation.csv` giống từng byte bản mốc 6; `summary.csv` chỉ thêm cột chỉ số mới. Log có thêm 1 dòng `m6_backtest` (tổng 4).
+
+---
+
+## Mốc 7b: chạy ngoài mẫu (một lần)
+
+Code: `scripts/oos_report.py` (chạy ngoài mẫu), `scripts/oos_explain.py` (giải thích sau OOS). Báo cáo `reports/out_of_sample.md` + `reports/out_of_sample/*.csv` + `reports/figures/oos_{nav,drawdown}.png`; experiment `m7b_oos` (1 dòng), `m7b_explain` (2 dòng).
+Giai đoạn: 2025-01-01 → 2026-11-27 (phiên cuối dữ liệu). 23 lần tái cân bằng, tín hiệu 31/12/2024 → 30/10/2026, khớp 02/01/2025 → 02/11/2026; NAV từ 31/12/2024 (10 tỷ tiền mặt); chi phí ×1.
+
+### Khóa trước khi xem dữ liệu
+
+- Tag `pre-oos` (annotated, object `5f8ceae`) tại commit `9fe6a4c` "Mốc 7b: chuẩn bị chạy ngoài mẫu", đã push trước khi chạy.
+- Commit chuẩn bị chỉ gồm: script + test; khai báo dữ liệu trong `config/benchmark_gaps.csv`; `TRIAL_RULES` thêm `m7b_oos`. KHÔNG đổi tham số `config/*.yaml` hay code chiến lược.
+- Script dừng nếu thiếu cờ `--out-of-sample`, HEAD khác tag, tag chưa có trên origin, tree bẩn, hoặc log đã có `m7b_oos` mà không có `--rerun-reason`.
+
+### Quyết định (người dùng xác nhận 2026-12-06, trước khi chạy)
+
+1. **Benchmark thiếu dòng:** ngoài mẫu VN30INDEX không có điểm ở 46 phiên mà cổ phiếu có giá (37 phiên liên tiếp 04/11 → 24/12/2025); VNINDEX 1 phiên (13/03/2025). Khai báo trong `config/benchmark_gaps.csv` (nguồn `reports/data_quality/calendar_diff.csv`), không điền; lợi suất gộp qua khoảng trống. VN30INDEX vẫn là chuẩn chính, VNINDEX là chuẩn phụ. Khai báo thêm 14 phiên VNINDEX trong mẫu để tính VNINDEX trong mẫu cho bảng so sánh.
+2. **Tháng 11/2026 thiếu phiên 30/11:** IC chỉ tính tín hiệu đến 30/09/2026 (22 tháng, tháng sau trọn phiên); backtest và VaR chạy đến 27/11/2026.
+3. Tag đặt sau commit chuẩn bị (script cũng bị khóa); chạy với git_dirty = False.
+
+### Sự cố khi chạy (ghi nguyên trạng)
+
+- Lần chạy duy nhất (2026-12-06T10:12:25) dừng ở lệnh `print` cuối cùng với `UnicodeEncodeError` (console Windows cp1252 không in được tiếng Việt), SAU khi đã ghi xong báo cáo, CSV, hình và dòng log `m7b_oos`. Kết quả đầy đủ, KHÔNG chạy lại.
+- Đầu ra được commit nguyên trạng (`c655a1a`). Sửa script bằng commit riêng sau tag (`716174f`: `sys.stdout.reconfigure(encoding="utf-8")`): sửa sau OOS, không ảnh hưởng kết quả, không chạy lại.
+
+### Kết quả ngoài mẫu (sau chi phí, nguyên trạng)
+
+| Chiến lược | Năm hóa | Vol | Sharpe | Max drawdown | Vòng quay/năm | Chi phí %NAV/năm |
+|---|---|---|---|---|---|---|
+| (a) Core · chia đều | 13,72% | 19,96% | 0,74 | −18,21% | 46% | 0,34% |
+| **(b) Momentum · ERC, nhắm vol 15% (ứng viên chính)** | **0,75%** | 18,55% | **0,13** | −22,54% | 241% | 1,32% |
+| (c) Momentum · ERC, không nhắm vol | 11,18% | 22,53% | 0,58 | −21,65% | 223% | 1,23% |
+| VN30INDEX (chỉ số giá) | 17,13% | 21,96%* | 0,83* | −17,55% | — | — |
+| VNINDEX (chỉ số giá) | 15,44% | 20,55% | 0,80 | −18,11% | — | — |
+
+\* Vol/Sharpe VN30INDEX bị méo vì 37 phiên liên tiếp gộp thành một lợi suất.
+
+- So với (a): (b) −12,96%/năm (IR −1,85); (c) −2,54%/năm (IR −0,23). Cả 3 chiến lược thua cả hai chỉ số giá (dù chiến lược gồm cổ tức): (a) −1,82%/năm so với VN30INDEX.
+- Trong → ngoài mẫu, Sharpe: (a) 0,52 → 0,74; (b) 0,46 → 0,13; (c) 0,59 → 0,58. Vòng quay (b) 184% → 241%/năm.
+- IC (22 tháng): momentum 0,062 (t 0,92; trong mẫu 0,047, t 1,03); low-vol −0,037 (t −0,62). Không có ý nghĩa thống kê.
+- VaR lịch sử (446 phiên): 99% vượt 1,12% ở cả 3 (p Kupiec 0,80); 95% vượt 5,61% / 6,50% / 6,50%, Kupiec đạt nhưng **Christoffersen bác (p ≈ 0,000)**: lần vượt dồn cụm.
+- Đối chiếu frictionless khớp lợi suất gộp, sai lệch tối đa 1,9e-14.
+
+### Giải thích sau OOS (mô tả, không đổi chiến lược)
+
+- Câu hỏi: (a) thua VN30INDEX có phải do nắm ít mã vốn hóa lớn tăng mạnh?
+- **Không có dữ liệu vốn hóa / free-float** → tỷ trọng VN30INDEX xấp xỉ bằng NNLS (w ≥ 0, Σw = 1) theo giai đoạn rổ. R² 0,968–0,994; bản sao tương quan 0,991 với chỉ số theo ngày, nhưng tổng lợi suất ngày cộng dồn cao hơn chỉ số 7,7 điểm % → **chỉ tin hướng, không tin độ lớn**.
+- 5 mã đóng góp lớn nhất vào chỉ số: VIC (lợi suất close_adj +1059%), VHM (+207%), TCB, STB, HDB. Chúng chiếm ~30% chỉ số (xấp xỉ) nhưng 16,7% của (a). Riêng VIC và VHM tạo phần lớn chủ động âm (−14,0 và −4,8 điểm % theo mô hình).
+- Kết quả phù hợp về hướng với giả thuyết; độ lớn thật (−3,4 điểm % tổng lợi suất so với VN30INDEX) nhỏ hơn nhiều so với mô hình (−12,3). Lợi suất VIC chưa đối chiếu nguồn ngoài.
+- Ghi chú: (b) và (c) nắm VIC/VHM 19/23 tháng nhưng vẫn kém (a); phần chênh này chưa được phân tích.
+- `oos_explain.py` chạy 2 lần (log 2 dòng `m7b_explain`): lần 2 chỉ thêm cảnh báo về độ lớn và sửa định dạng; số liệu giống lần 1.
+
+### Nhận xét
+
+- Ứng viên chính (b) đã khai báo trước gần như không sinh lời ngoài mẫu (+1,4% tổng) và kém cơ sở (a). Kết quả được ghi nguyên trạng; không chạy lại và không đổi chiến lược.
+- DSR trong mẫu thấp (mốc 7a) và kết quả ngoài mẫu đều không ủng hộ lớp momentum + nhắm vol so với core chia đều.
