@@ -183,3 +183,69 @@ Trên 414 phiên ngoài mẫu dùng được: tương quan bản sao với chỉ
 - Kết luận chỉ đúng trong giới hạn của tỷ trọng xấp xỉ ở trên; cần dữ liệu vốn hóa / free-float thật để khẳng định. Không dùng phân tích này để đổi chiến lược.
 
 Chi tiết: `reports/out_of_sample/explain_tickers.csv` (mọi mã), `explain_periods.csv` (độ khớp từng giai đoạn). Log: `logs/experiments.csv`, experiment `m7b_explain`.
+
+## 11. Phân bổ (sau OOS)
+
+*Thêm SAU khi chạy ngoài mẫu bằng `scripts/oos_allocation.py` (commit `95fb7dc`, có thay đổi chưa commit, 2026-12-06T10:53:17). Mô tả; không chạy lại backtest, không đổi chiến lược.*
+
+Tỷ trọng THỰC = giá trị từng mã / NAV, dựng lại từ `trades.csv` theo đúng kế toán của bộ máy (V ← V·(1 + r) mỗi phiên, cộng/trừ q·P khi khớp lệnh). Kiểm chứng: Σ giá trị = NAV − tiền mặt của `nav.csv` ở mọi phiên, sai lệch tương đối lớn nhất (a) 4.7e-16, (b) 7.4e-16, (c) 6.2e-16.
+
+### Danh mục tại cuối phiên khớp gần nhất (02/11/2026, tín hiệu cuối 10/2026)
+
+| Mã | (a) Core · chia đều | (b) Momentum · ERC, nhắm vol 15% | (c) Momentum · ERC |
+|---|---:|---:|---:|
+| SSB | 3.32% | 9.84% | 9.84% |
+| MCH | 3.28% | 8.78% | 8.71% |
+| VNM | 3.28% | 8.72% | 8.71% |
+| ACB | 3.33% | 8.70% | 8.70% |
+| SAB | 3.34% | 8.39% | 8.40% |
+| HDB | 3.33% | 6.82% | 6.81% |
+| STB | 3.30% | 6.68% | 6.71% |
+| BID | 3.31% | 6.16% | 6.16% |
+| VPL | 3.32% | 5.84% | 5.88% |
+| VPB | 3.32% | 5.86% | 5.87% |
+| VIC | 3.16% | 5.15% | 5.07% |
+| GAS | 3.27% | 4.93% | 5.00% |
+| BSR | 3.33% | 4.88% | 4.89% |
+| GVR | 3.31% | 4.50% | 4.50% |
+| VHM | 3.26% | 4.49% | 4.47% |
+| MBB | 3.34% | — | — |
+| TCB | 3.34% | — | — |
+| VIB | 3.33% | — | — |
+| HPG | 3.33% | — | — |
+| SHB | 3.33% | — | — |
+| SSI | 3.32% | — | — |
+| MWG | 3.32% | — | — |
+| CTG | 3.32% | — | — |
+| VRE | 3.32% | — | — |
+| MSN | 3.31% | — | — |
+| TCX | 3.31% | — | — |
+| LPB | 3.30% | — | — |
+| FPT | 3.29% | — | — |
+| VJC | 3.26% | — | — |
+| VCB | 3.25% | — | — |
+| **Số mã** | 30 | 15 | 15 |
+| **Cổ phiếu (exposure)** | 99.16% | 99.75% | 99.71% |
+| **Tiền mặt** | 0.84% | 0.25% | 0.29% |
+
+- (b) nhắm vol 15%: exposure 99.75%, tiền mặt 0.25% tại phiên này. Tiền mặt của (a), (c) là phần dư do làm tròn lô.
+- Lệnh chưa khớp hết ở phiên này được thử lại các phiên sau (xem `orders.csv`).
+
+### 10 mã có tỷ trọng thực TB lớn nhất ngoài mẫu
+
+TB theo ngày, 02/01/2025 → 27/11/2026 (tỷ trọng 0 khi không nắm).
+
+| # | (a) mã | (a) tỷ trọng TB | (b) mã | (b) tỷ trọng TB | (c) mã | (c) tỷ trọng TB |
+|---:|---|---:|---|---:|---|---:|
+| 1 | VIC | 3.48% | STB | 5.26% | STB | 6.61% |
+| 2 | VHM | 3.37% | HDB | 4.98% | HDB | 6.22% |
+| 3 | MBB | 3.35% | LPB | 4.81% | LPB | 6.13% |
+| 4 | VPB | 3.35% | MBB | 4.65% | MBB | 6.09% |
+| 5 | HDB | 3.35% | CTG | 4.46% | CTG | 5.77% |
+| 6 | STB | 3.35% | MWG | 4.26% | VIC | 5.21% |
+| 7 | SSI | 3.34% | VIC | 3.86% | MWG | 5.19% |
+| 8 | TCB | 3.33% | ACB | 3.50% | VHM | 4.66% |
+| 9 | SHB | 3.33% | VHM | 3.43% | TCB | 4.59% |
+| 10 | SSB | 3.33% | TCB | 3.37% | VJC | 4.09% |
+
+Chi tiết: `reports/out_of_sample/allocation_latest.csv`, `allocation_top_mean.csv`, `allocation_daily_weights.csv`. Log: `logs/experiments.csv`, experiment `m7c_allocation`.
