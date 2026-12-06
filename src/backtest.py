@@ -30,6 +30,7 @@ import pandas as pd
 import yaml
 
 from src.data import returns
+from src.metrics import return_summary
 
 DEFAULT_BACKTEST_CONFIG = Path(__file__).resolve().parents[1] / "config" / "backtest.yaml"
 # Giai đoạn trong mẫu (CLAUDE.md). Sau IN_SAMPLE[1] là ngoài mẫu, NIÊM PHONG.
@@ -79,8 +80,14 @@ def check_period(start, end, out_of_sample: bool = False, in_sample=IN_SAMPLE) -
 # ---------------------------------------------------------------------------
 
 
-def cost_params(market_cfg: dict, bt_cfg: dict, zero_costs: bool = False) -> dict:
-    """Tỷ lệ chi phí: buy_fee, sell_fee, sell_tax (market.yaml) và slippage (backtest.yaml). zero_costs → mọi tỷ lệ 0."""
+def cost_params(market_cfg: dict, bt_cfg: dict, zero_costs: bool = False, cost_scale: float = 1.0) -> dict:
+    """Tỷ lệ chi phí: buy_fee, sell_fee, sell_tax (market.yaml) và slippage (backtest.yaml).
+
+    cost_scale (chỉ để phân tích độ nhạy, mốc 7a): nhân phí môi giới và trượt giá; thuế bán là luật nên GIỮ
+    NGUYÊN, trừ cost_scale = 0 → mọi tỷ lệ 0 (đối chiếu lợi suất gộp). zero_costs → mọi tỷ lệ 0.
+    """
+    if not cost_scale >= 0:
+        raise ValueError(f"cost_scale phải ≥ 0, nhận {cost_scale}.")
     fees = market_cfg["fees"]
     out = {
         "buy_fee": float(fees["buy_fee"]),
@@ -90,7 +97,11 @@ def cost_params(market_cfg: dict, bt_cfg: dict, zero_costs: bool = False) -> dic
     }
     if any(v < 0 for v in out.values()):
         raise ValueError(f"Tỷ lệ chi phí phải ≥ 0: {out}")
-    return {k: 0.0 for k in out} if zero_costs else out
+    if zero_costs or cost_scale == 0:
+        return {k: 0.0 for k in out}
+    for k in ("buy_fee", "sell_fee", "slippage"):
+        out[k] *= cost_scale
+    return out
 
 
 def trade_cost(side: str, notional: float, costs: dict) -> dict:
@@ -195,12 +206,13 @@ def _check_weights(weights: pd.DataFrame) -> None:
 
 
 def run_backtest(weights: pd.DataFrame, market: dict, bt_cfg: dict, market_cfg: dict, start, end, *,
-                 zero_costs: bool = False, frictionless: bool = False) -> dict:
+                 zero_costs: bool = False, frictionless: bool = False, cost_scale: float = 1.0) -> dict:
     """Mô phỏng theo ngày danh mục chỉ mua, tái cân bằng theo `weights`.
 
     weights: tỷ trọng cuối tại các ngày tín hiệu (ngày × mã, ≥ 0, tổng ≤ 1, phần còn lại tiền mặt lợi suất 0).
     market: make_market(...). start, end: khoảng ngày khớp lệnh và NAV (bao gồm); không đọc giá sau `end`.
-    zero_costs: chi phí = 0, giữ mọi luật (lợi suất gộp). frictionless: chi phí = 0, số CP thực (không lô),
+    zero_costs: chi phí = 0, giữ mọi luật (lợi suất gộp). cost_scale: xem cost_params (chỉ phân tích độ nhạy).
+    frictionless: chi phí = 0, số CP thực (không lô),
     không trần/sàn/ADV/T+2 — chỉ để đối chiếu với lợi suất gộp mốc 4/5 (vẫn cần có giá để khớp).
 
     NAV bắt đầu ở phiên s liền trước d0 đầu tiên, bằng vốn ban đầu (toàn tiền mặt).
@@ -215,7 +227,7 @@ def run_backtest(weights: pd.DataFrame, market: dict, bt_cfg: dict, market_cfg: 
     if bt_cfg["cash_return"] != 0:
         raise NotImplementedError(f"Chỉ hỗ trợ cash_return = 0, nhận {bt_cfg['cash_return']}.")
     _check_weights(weights)
-    costs = cost_params(market_cfg, bt_cfg, zero_costs or frictionless)
+    costs = cost_params(market_cfg, bt_cfg, zero_costs or frictionless, cost_scale)
     lot = None if frictionless else float(market_cfg["lot_size"])
     settle = int(market_cfg["settlement_days"])
     max_pct_adv = float(market_cfg["liquidity"]["max_pct_adv"])
@@ -484,17 +496,16 @@ def _size_order(target_value: float, held_value: float, p: float, lot: float | N
 # ---------------------------------------------------------------------------
 
 
-def nav_returns(nav: pd.Series) -> pd.Series:
-    """Lợi suất ngày của một chuỗi NAV (bỏ ngày NAV trống; ngày sau khoảng trống gộp cả khoảng)."""
-    s = nav.dropna()
-    return (s / s.shift(1) - 1.0).iloc[1:]
+_SUMMARY_KEYS = ("start", "end", "n_days", "years", "total_return", "cagr", "vol", "sharpe", "sortino",
+                 "max_drawdown", "mdd_recovery_sessions", "longest_dd_sessions", "calmar", "monthly_win_rate",
+                 "skew", "kurtosis")
 
 
 def performance_summary(bt: dict, annualization: int) -> dict:
     """Tóm tắt một lần chạy run_backtest.
 
-    - cagr = (NAV cuối / NAV đầu)^(ann / số lợi suất ngày) − 1; vol = std ngày (ddof 1) × √ann;
-      sharpe = TB ngày × ann / vol (lãi suất phi rủi ro 0); max_drawdown = min(NAV / đỉnh trước đó − 1).
+    - Chỉ số lợi suất (CAGR, vol, Sharpe rf = 0, Sortino, max drawdown, Calmar, tỷ lệ tháng thắng, skew,
+      kurtosis): metrics.return_summary.
     - turnover_ann: ½ Σ_ngày (giá trị mua + bán) / NAV cuối ngày, chia số năm; KHÔNG tính phiên xây danh mục
       đầu tiên (turnover_ann_incl_initial có tính).
     - cost_ann (fee/tax/slippage): Σ chi phí ngày / NAV cuối ngày, chia số năm.
@@ -502,23 +513,17 @@ def performance_summary(bt: dict, annualization: int) -> dict:
     """
     nav_df = bt["nav"]
     nav = nav_df["nav"]
-    r = nav_returns(nav)
-    years = len(r) / annualization
-    vol = float(r.std(ddof=1) * np.sqrt(annualization))
+    rs = return_summary(nav, annualization)
+    years = rs["years"]
     first_exec = bt["schedule"].index[0]
     traded = (nav_df["buy_value"] + nav_df["sell_value"]) / nav_df["nav"]
-    out = {
-        "start": nav.index[0], "end": nav.index[-1], "n_days": len(r), "years": years,
+    out = {k: rs[k] for k in _SUMMARY_KEYS}
+    out.update({
         "nav_end": float(nav.iloc[-1]),
-        "total_return": float(nav.iloc[-1] / nav.iloc[0] - 1.0),
-        "cagr": float((nav.iloc[-1] / nav.iloc[0]) ** (1.0 / years) - 1.0),
-        "vol": vol,
-        "sharpe": float(r.mean() * annualization / vol) if vol > 0 else np.nan,
-        "max_drawdown": float((nav / nav.cummax() - 1.0).min()),
         "turnover_ann": float(0.5 * traded[traded.index != first_exec].sum() / years),
         "turnover_ann_incl_initial": float(0.5 * traded.sum() / years),
         "exposure_mean": float(nav_df["exposure"].iloc[1:].mean()),
-    }
+    })
     for key in ("fee", "tax", "slippage", "cost"):
         out[f"{key}_ann"] = float((nav_df[key] / nav_df["nav"]).sum() / years)
     out["cost_total"] = float(nav_df["cost"].sum())
@@ -529,25 +534,6 @@ def performance_summary(bt: dict, annualization: int) -> dict:
     out["n_trades"] = len(bt["trades"])
     out["n_delist_sales"] = int((bt["trades"]["kind"] == "delist").sum())
     return out
-
-
-def relative_stats(nav: pd.Series, nav_bench: pd.Series, annualization: int) -> dict:
-    """So sánh với chuẩn trên các ngày CẢ HAI chuỗi NAV có giá trị (chuẩn thiếu ngày → lợi suất gộp qua khoảng).
-
-    excess_cagr = CAGR − CAGR chuẩn (cùng khoảng); active_mean_ann = TB lợi suất chủ động ngày × ann;
-    tracking_error = std lợi suất chủ động ngày (ddof 1) × √ann; info_ratio = active_mean_ann / tracking_error.
-    """
-    both = nav.notna() & nav_bench.reindex(nav.index).notna()
-    a, b = nav[both], nav_bench.reindex(nav.index)[both]
-    ra, rb = nav_returns(a), nav_returns(b)
-    active = ra - rb
-    years = len(active) / annualization
-    te = float(active.std(ddof=1) * np.sqrt(annualization))
-    cagr_a = (a.iloc[-1] / a.iloc[0]) ** (1.0 / years) - 1.0
-    cagr_b = (b.iloc[-1] / b.iloc[0]) ** (1.0 / years) - 1.0
-    act = float(active.mean() * annualization)
-    return {"excess_cagr": float(cagr_a - cagr_b), "active_mean_ann": act, "tracking_error": te,
-            "info_ratio": act / te if te > 0 else np.nan, "n_days": len(active)}
 
 
 def holding_month_returns(nav: pd.Series, schedule: pd.Series) -> pd.Series:

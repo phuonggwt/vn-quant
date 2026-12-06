@@ -31,20 +31,19 @@ from src.backtest import (  # noqa: E402
     REASON_LABELS,
     check_period,
     holding_month_returns,
-    load_backtest_config,
-    make_market,
     performance_summary,
-    relative_stats,
     run_backtest,
 )
-from src.config import load_market_config  # noqa: E402
-from src.data import flags as trade_flags  # noqa: E402
-from src.data import returns, to_wide, universe  # noqa: E402
-from src.loaders import PROCESSED_DIR, load_processed  # noqa: E402
-from src.portfolio import load_portfolio_config, monthly_portfolios  # noqa: E402
-from src.risk_control import load_risk_control_config, monthly_gross_returns, monthly_risk_control  # noqa: E402
-from src.risk_model import load_risk_config, monthly_cov  # noqa: E402
-from src.signals import load_signal_config, month_end_dates  # noqa: E402
+from src.metrics import relative_stats  # noqa: E402
+from src.pipeline import (  # noqa: E402
+    build_market,
+    load_configs,
+    load_tables,
+    point_in_time_universe,
+    signal_dates,
+    strategy_weights,
+)
+from src.risk_control import monthly_gross_returns  # noqa: E402
 
 BENCHMARK_GAPS_PATH = ROOT / "config" / "benchmark_gaps.csv"
 BENCHMARK_GAPS_COLUMNS = ["index", "date", "reason", "source"]
@@ -153,57 +152,21 @@ def main() -> None:
     detail_dir = ROOT / "reports" / tag
     experiment = "m7_backtest_oos" if oos else "m6_backtest"
 
-    bcfg = load_backtest_config()
-    mcfg = load_market_config()
-    ccfg = load_risk_control_config()
-    pcfg = load_portfolio_config()
-    scfg = load_signal_config()
-    rcfg = load_risk_config()
+    cfg = load_configs()
+    bcfg, mcfg, ccfg, pcfg = cfg["backtest"], cfg["market"], cfg["risk_control"], cfg["portfolio"]
     ann = bcfg["annualization"]
-    if ccfg["cash_return"] != bcfg["cash_return"]:
-        raise ValueError("cash_return của backtest.yaml và risk_control.yaml khác nhau.")
-    t = load_processed(["bars", "bars_extra", "listings", "index_membership", "index_close", "index_rejected"],
-                       PROCESSED_DIR)
 
-    # --- Niêm phong: cắt dữ liệu ngay khi đọc --------------------------------------------------------
-    bars = t["bars"][t["bars"]["date"] <= end].reset_index(drop=True)
-    extra = t["bars_extra"][t["bars_extra"]["date"] <= end].reset_index(drop=True)
-    index_close = t["index_close"][t["index_close"].index <= end]
-    listings = t["listings"].copy()
-    listings.loc[listings["delist_date"] > end, "delist_date"] = pd.NaT   # không dùng thông tin sau end
+    # --- Niêm phong: cắt dữ liệu ngay khi đọc (pipeline.load_tables) ---------------------------------
+    t = load_tables(end, cfg)
+    index_close, close_raw, cal = t["index_close"], t["close_raw"], t["cal"]
 
-    wide = to_wide(bars, mcfg)
-    close_adj, close_raw = wide["close_adj"], wide["close_raw"]
-    cal = close_adj.index
-    if cal[-1].to_period("M") != end.to_period("M"):
-        raise ValueError(f"Phiên cuối dữ liệu sau khi cắt là {cal[-1].date()}, không thuộc tháng {end:%m/%Y}.")
-    if scfg["universe_index"] != rcfg["universe_index"]:
-        raise ValueError("Rổ của tín hiệu và của Σ khác nhau.")
-
-    ends = month_end_dates(cal)
-    fwd_month = ends.to_period("M") + 1
-    dates = ends[(fwd_month >= start.to_period("M")) & (fwd_month <= end.to_period("M"))]
-    univ = universe(t["index_membership"], dates, rcfg["universe_index"])
-    tickers = univ.columns
-    close_vn30 = close_adj.reindex(columns=tickers)
-    daily = returns(close_vn30)
-
-    # --- Tỷ trọng cuối: tầng 4 (mốc 4) × exposure tầng 5 (mốc 5) ------------------------------------
-    port = monthly_portfolios(close_vn30, univ, scfg, rcfg, pcfg)
-    covs = monthly_cov(close_vn30, univ, rcfg, methods=("ewma",))["ewma"]
-    sigmas = {d: covs[d]["sigma"] for d in dates}
-    final_w = {}
-    for key, s in bcfg["strategies"].items():
-        res = monthly_risk_control(daily, port["weights"][(s["universe"], s["method"])], sigmas, rcfg, ccfg,
-                                   vol_target=s["vol_target"])
-        final_w[key] = res["weights"]
+    # --- Tỷ trọng cuối: tầng 4 (mốc 4) × exposure tầng 5 (mốc 5), rổ theo thời điểm ---------------------
+    univ = point_in_time_universe(t, signal_dates(cal, start, end), cfg)
+    sw = strategy_weights(t, univ, cfg)
+    final_w, close_vn30 = sw["weights"], sw["close"]
 
     # --- Dữ liệu thị trường cho bộ máy ---------------------------------------------------------------
-    value = extra.pivot(index="date", columns="ticker", values=bcfg["adv_source"]).reindex(index=cal, columns=tickers)
-    fl = trade_flags(bars, listings, mcfg)
-    delist = listings.set_index("ticker")["delist_date"].reindex(tickers)
-    market = make_market(close_raw.reindex(columns=tickers), close_vn30, value,
-                         mcfg["liquidity"]["adv_window"], fl, delist)
+    market = build_market(t, univ.columns, cfg)
 
     results, summary, recon_rows = {}, {}, []
     for key in bcfg["strategies"]:

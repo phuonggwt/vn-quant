@@ -23,8 +23,10 @@ from src.evaluation import (
     risk_forecast_losses,
     risk_forecast_table,
     risk_loss_summary,
+    survivorship_biased_universe,
     trailing_month_returns,
 )
+from src.data import universe
 
 DATES = pd.DatetimeIndex(
     ["2024-01-30", "2024-01-31", "2024-02-01", "2024-02-02", "2024-02-05", "2024-03-01", "2024-03-04"],
@@ -318,3 +320,24 @@ def test_risk_forecast_table_ignores_data_after_next_month(risk_case):
     a = risk_forecast_table(returns(px), covs, 5, 3, 252)
     b = risk_forecast_table(returns(bad), covs, 5, 3, 252)
     pd.testing.assert_frame_equal(a, b)
+
+
+def test_survivorship_biased_universe_is_end_of_period_list():
+    # Rổ đổi theo thời gian: OLD ra khỏi rổ 2022-06-30, NEW vào rổ 2022-07-01; AAA ở rổ suốt.
+    nat = pd.NaT
+    m = pd.DataFrame({
+        "ticker": pd.Series(["AAA", "OLD", "NEW"], dtype="str"),
+        "index": pd.Series(["VN30"] * 3, dtype="str"),
+        "start_date": pd.to_datetime(["2020-01-01", "2020-01-01", "2022-07-01"]),
+        "end_date": pd.to_datetime([nat, "2022-06-30", nat]),
+    })
+    dates = pd.to_datetime(["2021-01-29", "2022-06-30", "2022-07-29", "2024-12-31"])
+    wrong = survivorship_biased_universe(m, dates, "VN30", "2024-12-31")
+    assert list(wrong.columns) == ["AAA", "NEW"]                 # đúng danh sách cuối kỳ
+    assert wrong.to_numpy().all() and list(wrong.index) == list(dates)   # áp ngược cho mọi ngày
+    at_end = universe(m, [pd.Timestamp("2024-12-31")], "VN30").iloc[0]
+    assert list(at_end[at_end].index) == list(wrong.columns)
+    right = universe(m, dates, "VN30")
+    assert right.loc["2021-01-29", "OLD"] and not right.loc["2021-01-29", "NEW"]   # vũ trụ đúng khác ở đầu kỳ
+    with pytest.raises(ValueError):
+        survivorship_biased_universe(m, dates, "VN30", "2019-01-01")

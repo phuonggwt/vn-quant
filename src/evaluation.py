@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 from scipy.optimize import minimize
 
-from src.data import returns
+from src.data import returns, universe
 
 
 def _compound(daily: pd.DataFrame) -> pd.Series:
@@ -142,6 +142,20 @@ def group_summary(groups: pd.DataFrame) -> dict:
         "spread_t_stat": spread.mean() / (std / np.sqrt(n)) if n > 1 and std > 0 else np.nan,
         "n": n,
     }
+
+
+def survivorship_biased_universe(index_membership: pd.DataFrame, dates, index: str, as_of) -> pd.DataFrame:
+    """VŨ TRỤ SAI CỐ Ý — CHỈ để thí nghiệm minh họa thiên lệch sống sót (mốc 7a), KHÔNG dùng cho chiến lược.
+
+    Lấy danh sách mã thuộc rổ `index` tại ngày `as_of` (data.universe) rồi áp ngược cho MỌI ngày trong `dates`:
+    bảng True/False ngày × mã, cột = các mã thuộc rổ tại as_of, mọi ô True. Vũ trụ đúng là data.universe theo thời điểm.
+    """
+    at = universe(index_membership, [pd.Timestamp(as_of)], index).iloc[0]
+    members = pd.Index(at.index[at.to_numpy()], name="ticker")
+    if members.empty:
+        raise ValueError(f"Rổ {index} không có mã nào tại {pd.Timestamp(as_of).date()}.")
+    dates = pd.DatetimeIndex(dates, name="date")
+    return pd.DataFrame(True, index=dates, columns=members)
 
 
 def rank_corr_summary(corr: pd.Series) -> dict:

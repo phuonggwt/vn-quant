@@ -15,11 +15,11 @@ from src.backtest import (
     make_market,
     performance_summary,
     rebalance_schedule,
-    relative_stats,
     run_backtest,
     trade_cost,
 )
 from src.config import load_market_config
+from src.metrics import relative_stats
 from src.risk_control import monthly_gross_returns
 from src.signals import month_end_dates
 
@@ -99,6 +99,22 @@ def test_trade_cost_by_hand_and_zero_costs():
     assert all(v == 0 for v in cost_params(MCFG, bt_cfg(), zero_costs=True).values())
     with pytest.raises(ValueError):
         trade_cost("short", 1.0, c)
+
+
+def test_cost_scale_keeps_sell_tax_except_zero():
+    c2 = cost_params(MCFG, bt_cfg(), cost_scale=2.0)
+    assert c2 == pytest.approx({"buy_fee": 0.003, "sell_fee": 0.003, "sell_tax": 0.001, "slippage": 0.001})
+    c05 = cost_params(MCFG, bt_cfg(), cost_scale=0.5)
+    assert c05["sell_tax"] == 0.001 and c05["buy_fee"] == pytest.approx(0.00075)
+    assert all(v == 0 for v in cost_params(MCFG, bt_cfg(), cost_scale=0.0).values())   # ×0 bỏ cả thuế
+    assert cost_params(MCFG, bt_cfg(), cost_scale=1.0) == cost_params(MCFG, bt_cfg())
+    with pytest.raises(ValueError):
+        cost_params(MCFG, bt_cfg(), cost_scale=-1.0)
+    px = const_prices(["A"])
+    w = weights({T1: {"A": 0.5}, DATES[40]: {}}, ["A"])
+    z = run(w, market(px), zero_costs=True)
+    s0 = run(w, market(px), cost_scale=0.0)
+    pd.testing.assert_frame_equal(z["nav"], s0["nav"])
 
 
 def test_adv_uses_only_past_sessions():
