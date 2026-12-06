@@ -543,3 +543,62 @@ Giai đoạn: 2025-01-01 → 2026-11-27 (phiên cuối dữ liệu). 23 lần t�
 
 - Ứng viên chính (b) đã khai báo trước gần như không sinh lời ngoài mẫu (+1,4% tổng) và kém cơ sở (a). Kết quả được ghi nguyên trạng; không chạy lại và không đổi chiến lược.
 - DSR trong mẫu thấp (mốc 7a) và kết quả ngoài mẫu đều không ủng hộ lớp momentum + nhắm vol so với core chia đều.
+
+## Mốc 7c: độ tin cậy, phân bổ, tài liệu công khai (sau OOS)
+
+Toàn bộ mốc này chạy SAU OOS, chỉ trên NAV và lệnh đã có. KHÔNG đổi chiến lược hay tham số, KHÔNG chạy lại ngoài mẫu. Commit `cdbf59e`, `3787d7f`, `a2aa401`, `2876951`.
+
+### Quyết định (người dùng xác nhận 2026-12-06)
+
+1. Bootstrap khối vòng (Politis–Romano), khối 21 phiên, 5000 lần lấy mẫu, seed cố định 20261206. KTC 90% tính riêng trong mẫu và ngoài mẫu. Ba chiến lược dùng chung chỉ số khối, để KTC của chênh lệch Sharpe giữ được tương quan giữa các chiến lược.
+2. Bảng phân bổ dùng tỷ trọng THỰC, dựng lại từ `trades.csv` và kiểm chứng với NAV. Không dùng tỷ trọng mục tiêu.
+3. Dữ liệu tái lập: tải thủ công từ CafeF (hướng dẫn trong README mục 7); vnstock không dùng.
+4. Email: commit mới dùng email noreply của GitHub (`git config` chỉ cho repo này). KHÔNG viết lại lịch sử, để giữ hash của tag `pre-oos`; vì vậy các commit đến `95fb7dc` vẫn mang email cũ.
+5. CLAUDE.md giữ công khai. README và PDF ghi rõ: "Dự án dùng Claude Code hỗ trợ viết code; các quyết định phương pháp và tài chính do tác giả đưa ra, ghi trong docs/NHAT_KY_DU_AN.md."
+
+### Bootstrap khối (`scripts/bootstrap_report.py`, experiment `m7c_bootstrap`)
+
+Kết quả ghi trong `reports/robustness.md` mục 6 và `reports/robustness/bootstrap.csv`.
+
+| | (a) Sharpe [KTC 90%] | (b) Sharpe [KTC 90%] | (c) Sharpe [KTC 90%] | (b) − (a) | (c) − (a) |
+|---|---|---|---|---|---|
+| Trong mẫu (978 phiên) | 0,52 [−0,29; 1,37] | 0,46 [−0,36; 1,35] | 0,59 [−0,22; 1,46] | −0,07 [−0,43; 0,29] | 0,06 [−0,28; 0,38] |
+| Ngoài mẫu (469 phiên) | 0,74 [−0,49; 2,22] | 0,13 [−1,13; 1,72] | 0,58 [−0,73; 2,11] | **−0,61 [−1,11; −0,10]** | −0,16 [−0,69; 0,33] |
+
+- KTC của Sharpe và CAGR từng chiến lược đều chứa 0 ở cả hai giai đoạn. Ví dụ CAGR ngoài mẫu của (a): 13,72% [−11,88%; 47,55%]. Từng chiến lược riêng lẻ không phân biệt được với 0.
+- Chênh lệch Sharpe (b) − (a) ngoài mẫu là kết quả duy nhất có KTC không chứa 0; tỷ lệ mẫu bootstrap có chênh lệch > 0 là 2,4%.
+- Test mới: cùng seed cho cùng kết quả; chuỗi hằng số cho KTC độ rộng 0; dữ liệu NaN bị từ chối.
+
+### Bảng phân bổ (`scripts/oos_allocation.py`, experiment `m7c_allocation`)
+
+Kết quả ghi trong `reports/out_of_sample.md` mục 11 và `reports/out_of_sample/allocation_*.csv`.
+
+- Giá trị vị thế được dựng lại theo đúng thứ tự hạch toán của bộ máy: mỗi phiên V ← V·(1 + r), rồi cộng hoặc trừ q·P khi khớp lệnh. Σ giá trị = NAV − tiền mặt ở mọi phiên, lệch tương đối tối đa 7,4e-16.
+- Lần tái cân bằng cuối khớp ngày 02/11/2026: (a) 30 mã, (b) 15 mã, (c) 15 mã. Exposure 99,16% / 99,75% / 99,71%; phần còn lại là tiền mặt. Ở thời điểm này (b) gần như đầu tư hết vốn.
+- **Chạy 2 lần (log 2 dòng):** lần 1 còn vị thế "bụi" (31 mã, tỷ trọng 0,00%) vì cột qty trong `trades.csv` chỉ lưu 8 chữ số có nghĩa, nên bán hết vẫn còn dư một phần rất nhỏ. Đã thêm ngưỡng `DUST_SHARES` = 0,001 cổ phiếu và chạy lại. Lần 2 là kết quả dùng.
+
+### Tài liệu công khai
+
+- `README.md`: viết bằng tiếng Việt, đầu file có tóm tắt tiếng Anh. Gồm:
+  - kết quả trung thực, dẫn DeMiguel, Garlappi & Uppal 2009;
+  - sơ đồ mermaid 7 bước;
+  - các cách chống thiên lệch và luật thị trường VN được mô phỏng;
+  - các bảng kết quả;
+  - các phát hiện về dữ liệu, cách tái lập và giới hạn;
+  - hướng phát triển, mọi thay đổi được đánh dấu "sau OOS".
+
+  KHÔNG đưa con số chưa đối chiếu nguồn ngoài; ví dụ lợi suất +1059% của VIC đã bị bỏ.
+- `requirements.txt`: ghi đủ phiên bản đang cài. Thêm ghi chú rằng vnstock không dùng và PDF chỉ cần matplotlib.
+- `reports/vn-quant_bao_cao.pdf` (6 trang), tạo bằng `scripts/make_report_pdf.py`. Không cài thêm thư viện: env không có reportlab nên dùng matplotlib PdfPages.
+  - Mọi con số đọc từ file kết quả. Thiếu số → dừng.
+  - Câu kết luận viết sẵn được kiểm tra với số liệu, không khớp → dừng.
+  - Tràn lề hoặc tràn cột → dừng.
+  - Hình vẽ trực tiếp từ `nav.csv`, dùng bảng màu tearsheet.
+  - Khi soát ảnh từng trang đã phải sửa: chữ tràn hộp sơ đồ, bảng quá rộng, tiêu đề cột quá dài, nhãn trục chồng chú giải, một vài số còn gõ tay (đã đổi sang đọc từ config).
+  - Lần tạo PDF không ghi log, vì không phải backtest (người dùng xác nhận).
+- Kiểm tra trước khi công khai: các file git đang theo dõi không có `data/`, `.env`, khóa API, token hay đường dẫn máy. Email cá nhân chỉ còn trong metadata của các commit cũ (xem quyết định 4).
+
+### Nhận xét
+
+- Bootstrap xác nhận điều DSR (mốc 7a) đã cảnh báo: với khoảng 4 năm trong mẫu và 1,9 năm ngoài mẫu, Sharpe của từng chiến lược không đủ chính xác để kết luận. Bằng chứng duy nhất rõ ràng là chiều tiêu cực: (b) kém (a) ngoài mẫu.
+- Bằng chứng ngoài mẫu mới chỉ có thể đến từ forward test với tham số khóa trước, vì giai đoạn 2025 → 11/2026 đã dùng.
