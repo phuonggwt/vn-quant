@@ -126,7 +126,7 @@ Chi tiết: `reports/out_of_sample/` (nav, trades, blocked, orders, summary, rec
 
 ## 10. Giải thích (sau OOS)
 
-*Thêm SAU khi chạy ngoài mẫu, bằng `scripts/oos_explain.py` (commit `c5acf96`, 2026-12-06T10:38:53). Phân tích MÔ TẢ: không thay đổi chiến lược, tham số hay ứng viên; không chạy backtest. Các mục 1–9 giữ nguyên như lần chạy tại tag `pre-oos`.*
+*Thêm SAU khi chạy ngoài mẫu, bằng `scripts/oos_explain.py` (commit `5960057`, 2026-12-06T10:39:39). Phân tích MÔ TẢ: không thay đổi chiến lược, tham số hay ứng viên; không chạy backtest. Các mục 1–9 giữ nguyên như lần chạy tại tag `pre-oos`.*
 
 Giả thuyết: "(a) thua VN30INDEX do nắm ít mã vốn hóa lớn tăng mạnh".
 
@@ -155,11 +155,11 @@ Trên 414 phiên ngoài mẫu dùng được: tương quan bản sao với chỉ
 
 | Mã | Tỷ trọng TB chỉ số (xấp xỉ) | Tỷ trọng TB (a) | Lợi suất của mã | Đóng góp vào chỉ số | Đóng góp vào (a) | Chủ động (a − chỉ số) | Số tháng nắm (a) / (b) / (c) |
 |---|---|---|---|---|---|---|---|
-| VIC | 8.8% | 3.3% | 1059.1% | 22.94% | 8.91% | -14.03% | 23.0 / 19.0 / 19.0 |
-| VHM | 6.7% | 3.3% | 206.9% | 9.24% | 4.47% | -4.76% | 23.0 / 19.0 / 19.0 |
-| TCB | 7.1% | 3.3% | 28.4% | 2.99% | 1.16% | -1.84% | 23.0 / 16.0 / 16.0 |
-| STB | 3.7% | 3.3% | 86.7% | 2.51% | 2.45% | -0.06% | 23.0 / 23.0 / 23.0 |
-| HDB | 3.9% | 3.3% | 41.4% | 2.11% | 1.52% | -0.59% | 23.0 / 23.0 / 23.0 |
+| VIC | 8.8% | 3.3% | 1059.1% | 22.94% | 8.91% | -14.03% | 23 / 19 / 19 |
+| VHM | 6.7% | 3.3% | 206.9% | 9.24% | 4.47% | -4.76% | 23 / 19 / 19 |
+| TCB | 7.1% | 3.3% | 28.4% | 2.99% | 1.16% | -1.84% | 23 / 16 / 16 |
+| STB | 3.7% | 3.3% | 86.7% | 2.51% | 2.45% | -0.06% | 23 / 23 / 23 |
+| HDB | 3.9% | 3.3% | 41.4% | 2.11% | 1.52% | -0.59% | 23 / 23 / 23 |
 | **Cộng 5 mã** | 30.2% | 16.7% | — | 39.79% | 18.52% | -21.27% | — |
 | **Cộng mọi mã** | 100.0% | 99.8% | — | 38.82% | 26.56% | -12.25% | — |
 
@@ -167,17 +167,19 @@ Trên 414 phiên ngoài mẫu dùng được: tương quan bản sao với chỉ
 
 | Mã | Tỷ trọng TB chỉ số (xấp xỉ) | Tỷ trọng TB (a) | Lợi suất của mã | Đóng góp vào chỉ số | Đóng góp vào (a) | Chủ động (a − chỉ số) | Số tháng nắm (a) / (b) / (c) |
 |---|---|---|---|---|---|---|---|
-| VIC | 8.8% | 3.3% | 1059.1% | 22.94% | 8.91% | -14.03% | 23.0 / 19.0 / 19.0 |
-| VHM | 6.7% | 3.3% | 206.9% | 9.24% | 4.47% | -4.76% | 23.0 / 19.0 / 19.0 |
-| TCB | 7.1% | 3.3% | 28.4% | 2.99% | 1.16% | -1.84% | 23.0 / 16.0 / 16.0 |
-| DGC | 0.3% | 1.3% | -67.6% | -0.65% | -2.20% | -1.55% | 9.0 / 0.0 / 0.0 |
-| MSN | 6.6% | 3.3% | -1.6% | 0.91% | 0.19% | -0.72% | 23.0 / 1.0 / 1.0 |
+| VIC | 8.8% | 3.3% | 1059.1% | 22.94% | 8.91% | -14.03% | 23 / 19 / 19 |
+| VHM | 6.7% | 3.3% | 206.9% | 9.24% | 4.47% | -4.76% | 23 / 19 / 19 |
+| TCB | 7.1% | 3.3% | 28.4% | 2.99% | 1.16% | -1.84% | 23 / 16 / 16 |
+| DGC | 0.3% | 1.3% | -67.6% | -0.65% | -2.20% | -1.55% | 9 / 0 / 0 |
+| MSN | 6.6% | 3.3% | -1.6% | 0.91% | 0.19% | -0.72% | 23 / 1 / 1 |
 
 ### Kết quả kiểm tra giả thuyết
 
 - Thực tế (mục 1): tổng lợi suất (a) 27.0%, VN30INDEX 30.4% (chênh -3.4%; (a) gồm cổ tức và chi phí, chỉ số không).
 - Theo mô hình xấp xỉ: đóng góp chủ động cộng dồn của (a) so với chỉ số là -12.25%; riêng 5 mã đóng góp lớn nhất vào chỉ số chiếm -21.27% (174% của tổng chủ động).
 - 5 mã này chiếm TB 30.2% chỉ số (xấp xỉ) nhưng chỉ 16.7% danh mục (a).
+- **Độ lớn từ mô hình KHÔNG đáng tin, chỉ có hướng:** bản sao khớp theo ngày (tương quan 0.991) nhưng tổng lợi suất ngày cộng dồn của bản sao (23.93%) cao hơn chỉ số (16.20%) 7.73% điểm — do tỷ trọng cố định trong giai đoạn (không trôi, không áp trần khi mã tăng mạnh) và cổ tức trong close_adj. Vì vậy chủ động −12.25% của mô hình lớn hơn nhiều chênh lệch thực tế -3.4%.
+- Lợi suất của mã lấy từ close_adj (data.returns), chưa đối chiếu độc lập với nguồn ngoài.
 - Kết luận chỉ đúng trong giới hạn của tỷ trọng xấp xỉ ở trên; cần dữ liệu vốn hóa / free-float thật để khẳng định. Không dùng phân tích này để đổi chiến lược.
 
 Chi tiết: `reports/out_of_sample/explain_tickers.csv` (mọi mã), `explain_periods.csv` (độ khớp từng giai đoạn). Log: `logs/experiments.csv`, experiment `m7b_explain`.
