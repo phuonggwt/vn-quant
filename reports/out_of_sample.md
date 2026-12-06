@@ -1,0 +1,125 @@
+# Kết quả NGOÀI MẪU — mốc 7b
+
+**Chạy đúng 1 lần** (lần chạy số 1). Số lần chạy lại: 0 (đây là lần chạy duy nhất).
+
+- Tag `pre-oos`: commit `9fe6a4c34cf54642ead345d6c463dbb1f4a08780` (tag object `5f8ceae76cf232760863fd8820082468c5b738e7`, đã có trên origin). Code và tham số khóa tại tag này TRƯỚC khi đọc dữ liệu ngoài mẫu; script dừng nếu HEAD khác tag hoặc working tree bẩn.
+- Ngày chạy: 2026-12-06T10:12:25, `scripts/oos_report.py --out-of-sample`.
+- Giai đoạn: 2025-01-01 → 2026-11-27 (phiên cuối của dữ liệu; tháng 11/2026 thiếu phiên 30/11 (dữ liệu dừng ở 27/11/2026)). Dữ liệu cắt ở 2026-11-27 ngay khi đọc.
+- Tái cân bằng: 23 lần, tín hiệu 2024-12-31 → 2026-10-30, khớp ở close phiên đầu tháng sau 2025-01-02 → 2026-11-02. NAV bắt đầu 2024-12-31 = 10 tỷ đồng tiền mặt (không nối tiếp danh mục trong mẫu). Tín hiệu và Σ dùng cửa sổ 252 phiên trước mỗi ngày tín hiệu (gồm dữ liệu 2024 — quá khứ).
+- Cùng bộ máy, luật giao dịch VN và chi phí ×1 như mốc 6 (`config/backtest.yaml`, `config/market.yaml` không đổi). Sharpe với lãi suất phi rủi ro 0. Báo cáo nêu số liệu nguyên trạng, không chọn lại chiến lược: (b) là ứng viên chính đã khai báo trước.
+
+## 1. Hiệu quả ngoài mẫu (sau chi phí)
+
+| Chiến lược | Lợi suất năm hóa | Tổng lợi suất | Vol | Sharpe | Sortino | Max drawdown | Đỉnh → đáy | Calmar | Tháng thắng | Exposure TB | Vòng quay/năm | Chi phí %NAV/năm |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| (a) Core · chia đều, không nhắm vol | 13.72% | 27.0% | 19.96% | 0.74 | 1.02 | -18.21% | 20/01/2026 → 26/11/2026 | 0.75 | 61% | 0.99 | 46% | 0.34% |
+| (b) Momentum · ERC, nhắm vol 15% — ứng viên chính | 0.75% | 1.4% | 18.55% | 0.13 | 0.18 | -22.54% | 16/10/2025 → 26/11/2026 | 0.03 | 48% | 0.79 | 241% | 1.32% |
+| (c) Momentum · ERC, không nhắm vol | 11.18% | 21.8% | 22.53% | 0.58 | 0.81 | -21.65% | 10/03/2025 → 09/04/2025 | 0.52 | 52% | 1.00 | 223% | 1.23% |
+| VN30INDEX (chỉ số giá, không cổ tức) — chuẩn chính | 17.13% | 30.4% | 21.96% | 0.83 | 1.19 | -17.55% | 07/01/2026 → 26/11/2026 | 0.98 | 48% | — | — | — |
+| VNINDEX (chỉ số giá, không cổ tức) — chuẩn phụ | 15.44% | 30.6% | 20.55% | 0.80 | 1.09 | -18.11% | 17/03/2025 → 09/04/2025 | 0.85 | 57% | — | — | — |
+
+- Số phiên lợi suất: chiến lược 469; VN30INDEX 423, VNINDEX 468 (lợi suất gộp qua phiên không có điểm).
+- **Vol, Sharpe, Sortino của VN30INDEX bị méo:** 46 phiên không có điểm, trong đó 37 phiên liên tiếp 04/11/2025 → 24/12/2025 trở thành MỘT lợi suất gộp. Lợi suất năm hóa, tổng lợi suất dựa trên điểm đầu/cuối nên không bị ảnh hưởng; max drawdown có thể bỏ sót biến động trong khoảng trống. VNINDEX chỉ thiếu 1 phiên.
+- Chỉ số là chỉ số GIÁ, không gồm cổ tức; chiến lược định giá theo close_adj (gồm cổ tức) → so sánh với chỉ số thiên lệch có lợi cho chiến lược. So sánh công bằng là với (a).
+
+Gộp (chi phí = 0, cùng luật) và sau chi phí:
+
+| Chiến lược | Năm hóa gộp | Năm hóa sau chi phí | Chi phí ăn (điểm %/năm) | Sharpe gộp | Sharpe sau chi phí |
+|---|---|---|---|---|---|
+| (a) Core · chia đều, không nhắm vol | 14.09% | 13.72% | 0.37% | 0.76 | 0.74 |
+| (b) Momentum · ERC, nhắm vol 15% — ứng viên chính | 2.06% | 0.75% | 1.31% | 0.20 | 0.13 |
+| (c) Momentum · ERC, không nhắm vol | 12.52% | 11.18% | 1.34% | 0.64 | 0.58 |
+
+So với chuẩn (cùng các phiên cả hai có giá trị; chủ động TB = TB (r − r_chuẩn) ngày × 252; TE = std × √252; IR = chủ động TB / TE):
+
+| Chiến lược | Chuẩn | Lợi suất vượt | Chủ động TB/năm | Tracking error | IR | Số phiên |
+|---|---|---|---|---|---|---|
+| (a) Core · chia đều, không nhắm vol | VN30INDEX | -1.82% | -1.85% | 7.80% | -0.24 | 423 |
+| (a) Core · chia đều, không nhắm vol | VNINDEX | -1.69% | -1.60% | 7.50% | -0.21 | 468 |
+| (b) Momentum · ERC, nhắm vol 15% — ứng viên chính | (a) — so sánh công bằng | -12.96% | -12.37% | 6.70% | -1.85 | 469 |
+| (b) Momentum · ERC, nhắm vol 15% — ứng viên chính | VN30INDEX | -16.29% | -15.49% | 8.67% | -1.79 | 423 |
+| (b) Momentum · ERC, nhắm vol 15% — ứng viên chính | VNINDEX | -14.68% | -13.99% | 8.48% | -1.65 | 468 |
+| (c) Momentum · ERC, không nhắm vol | (a) — so sánh công bằng | -2.54% | -1.71% | 7.41% | -0.23 | 469 |
+| (c) Momentum · ERC, không nhắm vol | VN30INDEX | -4.66% | -3.72% | 8.30% | -0.45 | 423 |
+| (c) Momentum · ERC, không nhắm vol | VNINDEX | -4.24% | -3.31% | 9.00% | -0.37 | 468 |
+
+Hình: `reports/figures/oos_nav.png`, `reports/figures/oos_drawdown.png`.
+
+## 2. So sánh trong mẫu và ngoài mẫu
+
+Trong mẫu: 2021-01-29 → 2024-12-31 (`reports/robustness/metrics.csv`, `reports/backtest/summary.csv`, `reports/risk_control/var_tests.csv` — các file đã commit tại tag; VNINDEX trong mẫu tính lại cùng cách). Ngoài mẫu: 2024-12-31 → 2026-11-27. Chênh = ngoài − trong.
+
+| Chiến lược / chuẩn | Lợi suất năm hóa (trong → ngoài) | Vol | Sharpe | Max drawdown | Chi phí %NAV/năm | Vòng quay/năm | Tỷ lệ vượt VaR 95% | Tỷ lệ vượt VaR 99% |
+|---|---|---|---|---|---|---|---|---|
+| (a) Core · chia đều, không nhắm vol | 8.92% → 13.72% | 20.34% → 19.96% | 0.52 → 0.74 | -39.99% → -18.21% | 0.24% → 0.34% | 39% → 46% | 4.62% → 5.61% | 0.75% → 1.12% |
+| (b) Momentum · ERC, nhắm vol 15% — ứng viên chính | 6.07% → 0.75% | 15.56% → 18.55% | 0.46 → 0.13 | -34.08% → -22.54% | 0.93% → 1.32% | 184% → 241% | 5.05% → 6.50% | 0.75% → 1.12% |
+| (c) Momentum · ERC, không nhắm vol | 10.46% → 11.18% | 20.64% → 22.53% | 0.59 → 0.58 | -40.49% → -21.65% | 0.95% → 1.23% | 180% → 223% | 5.05% → 6.50% | 0.75% → 1.12% |
+| VN30INDEX (chỉ số giá, không cổ tức) — chuẩn chính | 6.75% → 17.13% | 20.49% → 21.96% | 0.42 → 0.83 | -42.46% → -17.55% | — | — | — | — |
+| VNINDEX (chỉ số giá, không cổ tức) — chuẩn phụ | 4.86% → 15.44% | 19.26% → 20.55% | 0.34 → 0.80 | -40.34% → -18.11% | — | — | — | — |
+
+| Tín hiệu | IC TB (trong → ngoài) | t-stat | % tháng IC > 0 | Số tháng |
+|---|---|---|---|---|
+| Momentum 12-1 | 0.047 → 0.062 | 1.03 → 0.92 | 51.1% → 63.6% | 47 → 22 |
+| Low-vol (−σ 252 phiên) | -0.010 → -0.037 | -0.23 → -0.62 | 51.1% → 40.9% | 47 → 22 |
+
+- Giai đoạn ngoài mẫu ngắn (~1,9 năm, 23 lần tái cân bằng, 22 tháng IC): sai số thống kê của mọi chỉ số ở đây lớn.
+
+## 3. IC ngoài mẫu
+
+Tín hiệu phiên cuối tháng 2024-12-31 → 2026-09-30 (22 tháng); lợi suất tháng sau từ close phiên đầu → close phiên cuối (01/2025 → 10/2026). Tháng 11/2026 KHÔNG vào IC vì thiếu phiên 30/11. Rổ VN30 theo thời điểm; tham số `config/signals.yaml`; IC cần ≥ 10 mã; 3 nhóm hạng.
+
+| Tín hiệu | IC TB | Độ lệch chuẩn | IC-IR | t-stat | % tháng IC > 0 | Số tháng | Nhóm 1 | Nhóm 2 | Nhóm 3 | Chênh 3 − 1 / tháng (t) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Momentum 12-1 | 0.062 | 0.315 | 0.20 | 0.92 | 63.6% | 22 | 1.66% | 0.32% | 2.07% | 0.40% (0.21) |
+| Low-vol (−σ 252 phiên) | -0.037 | 0.278 | -0.13 | -0.62 | 40.9% | 22 | 1.69% | 0.89% | 1.42% | -0.27% (-0.18) |
+
+## 4. VaR lịch sử 1 ngày — backtest cuốn chiếu
+
+Như mốc 5: tỷ trọng cuối (đã nhân exposure) cố định trong tháng; VaR tại phiên liền trước mỗi phiên d (cửa sổ 252 phiên, thống kê thứ tự); vượt khi r < −VaR. Phiên thứ 2 … cuối mỗi tháng nắm giữ, đến 2026-11-27 (tháng 11/2026 thiếu phiên 30/11 (dữ liệu dừng ở 27/11/2026)).
+
+| Chiến lược | Mức | Số phiên | Số lần vượt | Tỷ lệ vượt | Kỳ vọng | p Kupiec | p Christoffersen | p cc | VaR TB | Lỗ TB khi vượt |
+|---|---|---|---|---|---|---|---|---|---|---|
+| (a) Core · chia đều, không nhắm vol | 95% | 446 | 25 | 5.61% | 5% | 0.565 | 0.000 | 0.000 | 1.57% | 3.01% |
+| (a) Core · chia đều, không nhắm vol | 99% | 446 | 5 | 1.12% | 1% | 0.801 | 0.736 | 0.915 | 4.19% | 5.89% |
+| (b) Momentum · ERC, nhắm vol 15% — ứng viên chính | 95% | 446 | 29 | 6.50% | 5% | 0.163 | 0.000 | 0.000 | 1.36% | 2.60% |
+| (b) Momentum · ERC, nhắm vol 15% — ứng viên chính | 99% | 446 | 5 | 1.12% | 1% | 0.801 | 0.736 | 0.915 | 3.42% | 5.59% |
+| (c) Momentum · ERC, không nhắm vol | 95% | 446 | 29 | 6.50% | 5% | 0.163 | 0.000 | 0.000 | 1.74% | 3.18% |
+| (c) Momentum · ERC, không nhắm vol | 99% | 446 | 5 | 1.12% | 1% | 0.801 | 0.736 | 0.915 | 4.48% | 6.12% |
+
+## 5. Chi phí và lệnh bị chặn
+
+| Chiến lược | Phí môi giới %NAV/năm | Thuế bán | Trượt giá | Tổng | Tổng (triệu đồng) | Số lệnh khớp | tạm ngừng / không có giá | không có giao dịch | giá trần (mua) | giá sàn (bán) | T+2 | thanh khoản (ADV) | thiếu tiền mặt | Bán do hủy niêm yết |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| (a) Core · chia đều, không nhắm vol | 0.218% | 0.046% | 0.073% | 0.336% | 75.8 | 620 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| (b) Momentum · ERC, nhắm vol 15% — ứng viên chính | 0.804% | 0.244% | 0.268% | 1.316% | 264.3 | 386 | 0 | 0 | 5 | 0 | 0 | 0 | 0 | 0 |
+| (c) Momentum · ERC, không nhắm vol | 0.751% | 0.224% | 0.250% | 1.225% | 278.3 | 388 | 0 | 0 | 5 | 2 | 0 | 0 | 8 | 0 |
+
+## 6. Đối chiếu frictionless
+
+Bản frictionless khớp lợi suất gộp mốc 4/5 (`risk_control.monthly_gross_returns`): sai lệch tuyệt đối lớn nhất 1.92e-14 (ngưỡng 1e-10) trên 69 (chiến lược, tháng); 0 tháng bỏ qua vì mã có tỷ trọng không có giá ở phiên khớp.
+
+## 7. Khoảng trống benchmark
+
+| Chỉ số | Phiên không có điểm | Ô cách ly | Khai báo thiếu dòng | Đợt dài nhất |
+|---|---|---|---|---|
+| VN30 | 46 | 0 | 46 | 37 phiên (04/11/2025 → 24/12/2025) |
+| VNINDEX | 1 | 0 | 1 | 1 phiên (13/03/2025 → 13/03/2025) |
+
+Khai báo trong `config/benchmark_gaps.csv` (nguồn `reports/data_quality/calendar_diff.csv`, thêm trước tag); không điền dữ liệu, lợi suất gộp qua khoảng trống.
+
+## 8. Giới hạn dữ liệu ngoài mẫu đã biết
+
+- MWG 2025-07-24: ref_alt có sự kiện giả 10%; trọng tài chọn ref_price_cafef = close → lợi suất ngày đó 0% thay vì −1,4% (nhật ký, giới hạn 4).
+- Ngày thiếu dữ liệu toàn thị trường: 2025-02-03 (cả cổ phiếu và chỉ số), 2026-01-29/30 (cổ phiếu); phiên kế tiếp gộp lợi suất nhiều phiên, không điền.
+- OHL cách ly 05/05 → 08/05/2025 (78 dòng): không ảnh hưởng lợi suất (chỉ dùng close).
+- Tháng 11/2026 thiếu phiên 30/11 (dữ liệu dừng ở 27/11/2026): có trong backtest và VaR, không có trong IC.
+- VN30INDEX thiếu 46 phiên (37 phiên liên tiếp); chỉ số không gồm cổ tức.
+- Các giới hạn chung của dữ liệu (7 mã VN30 sàn "CẦN TRA", close CafeF nghi sai, sự kiện bị bỏ sót): xem `docs/NHAT_KY_DU_AN.md`.
+
+## 9. Giả định
+
+- Mọi giả định của mốc 6: khớp ATC tại close phiên đầu tháng, bán trước mua sau, lô 100 làm tròn xuống, T+2, ≤ 10% ADV, thử lại 5 phiên, cổ tức tái đầu tư không trừ thuế 5%, tiền mặt lợi suất 0.
+- Vốn bắt đầu từ tiền mặt ở đầu giai đoạn ngoài mẫu (chi phí xây danh mục đầu nằm trong giai đoạn).
+- Không đổi chiến lược, tham số hay ứng viên theo kết quả ở đây.
+
+Chi tiết: `reports/out_of_sample/` (nav, trades, blocked, orders, summary, reconciliation, benchmark_gaps, ic_monthly, groups_monthly, var_daily, var_tests, comparison). Log: `logs/experiments.csv`, experiment `m7b_oos`.
