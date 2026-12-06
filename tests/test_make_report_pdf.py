@@ -66,6 +66,17 @@ def test_first_trade_date():
         rp.first_trade_date(nav * 0)
 
 
+def test_period_and_nav_start_note_same_format_both_periods():
+    ts = pd.Timestamp
+    n = {"is_span": (ts("2021-01-29"), ts("2024-12-31")), "oos_span": (ts("2024-12-31"), ts("2026-11-27")),
+         "is_first_trade": ts("2021-02-01"), "oos_first_trade": ts("2025-01-02")}
+    assert rp.period(n, "in_sample") == "29/01/2021 → 31/12/2024"
+    assert rp.period(n, "out_of_sample") == "31/12/2024 → 27/11/2026"
+    note = rp.nav_start_note(n)
+    assert "Trong mẫu: NAV khởi đầu 29/01/2021 (toàn tiền mặt), lệnh đầu tiên khớp 01/02/2021." in note
+    assert "Ngoài mẫu: NAV khởi đầu 31/12/2024 (toàn tiền mặt), lệnh đầu tiên khớp 02/01/2025." in note
+
+
 def test_page_overflow_stops():
     import matplotlib.pyplot as plt
     p = rp.Page(1, 1, "01/01/2026")

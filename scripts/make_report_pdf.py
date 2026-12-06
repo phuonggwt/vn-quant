@@ -248,6 +248,11 @@ def load_numbers() -> dict:
     n["n_tests"] = count_passing_tests()
     n["is_first_trade"] = first_trade_date(is_nav)
     n["oos_first_trade"] = first_trade_date(oos_nav)
+    # Giai đoạn niêm phong trong out_of_sample.md (01/01/2025 → phiên cuối) phải khớp NAV: NAV khởi đầu ở phiên
+    # tín hiệu trước đó, lệnh đầu tiên khớp trong giai đoạn, phiên cuối trùng nhau.
+    p_a, p_b = (pd.Timestamp(x) for x in n["oos_period"].split(" → "))
+    need(oos_nav.index[0] < p_a <= n["oos_first_trade"] and p_b == oos_nav.index[-1],
+         "giai đoạn ngoài mẫu khớp NAV ngoài mẫu")
     log = read_csv("logs/experiments.csv")
     boot_runs = log[log["experiment"] == "m7c_bootstrap"]
     need(len(boot_runs) == 1, "đúng 1 dòng log m7c_bootstrap")
@@ -608,7 +613,16 @@ def surv_gap(n: dict, k: str) -> float:
 
 
 def nav_start_note(n: dict) -> str:
-    return (f"NAV khởi đầu {dmy(n['is_span'][0])} (toàn tiền mặt), lệnh đầu tiên khớp {dmy(n['is_first_trade'])}.")
+    """Chú thích mốc bắt đầu, cùng một mẫu cho hai giai đoạn (dùng ở mọi trang)."""
+    return (f"Trong mẫu: NAV khởi đầu {dmy(n['is_span'][0])} (toàn tiền mặt), lệnh đầu tiên khớp "
+            f"{dmy(n['is_first_trade'])}. Ngoài mẫu: NAV khởi đầu {dmy(n['oos_span'][0])} (toàn tiền mặt), lệnh "
+            f"đầu tiên khớp {dmy(n['oos_first_trade'])}.")
+
+
+def period(n: dict, side: str) -> str:
+    """Giai đoạn ghi thống nhất ở mọi trang: ngày NAV khởi đầu → phiên cuối."""
+    a, b = n["is_span"] if side == "in_sample" else n["oos_span"]
+    return f"{dmy(a)} → {dmy(b)}"
 
 
 def build(n: dict, created: str) -> list[plt.Figure]:
@@ -663,7 +677,7 @@ def build(n: dict, created: str) -> list[plt.Figure]:
            f"so sánh; (b) chiến lược chính, chọn {cfg['portfolio']['momentum_top_n']} mã có đà tăng giá (momentum) "
            "mạnh nhất, phân bổ để mỗi mã đóng góp rủi ro như nhau và giữ biến động quanh "
            f"{pc(cfg['risk_control']['target_vol'], 0)}/năm; (c) như (b) nhưng không kiểm soát biến động. Giai đoạn "
-           f"{dmy(is_a)} → {dmy(is_b)} dùng để thiết kế (trong mẫu); giai đoạn {dmy(oos_a)} → {dmy(oos_b)} (ngoài "
+           f"{period(n, 'in_sample')} dùng để thiết kế (trong mẫu); giai đoạn {period(n, 'out_of_sample')} (ngoài "
            "mẫu) được niêm phong đến lần chạy duy nhất. Mọi kết quả đã trừ phí và thuế.")
     p.flow(["1 · Dữ liệu\nCafeF\nlàm sạch", "2 · Tín hiệu\nmomentum\nlow-vol", "3 · Rủi ro Σ\nLedoit–Wolf\nEWMA",
             "4 · Phân bổ\nchia đều\nERC, HRP", "5 · Kiểm soát\nnhắm vol\nVaR", "6 · Backtest\nluật thị\ntrường VN",
@@ -683,9 +697,9 @@ def build(n: dict, created: str) -> list[plt.Figure]:
     p.bullets([
         "Chiến lược chính thất bại khi gặp dữ liệu mới: gần như không sinh lời "
         f"({pc(S('mom_erc_vt', 'cagr', 'out_of_sample'))}/năm), trong khi chia đều cả rổ đạt "
-        f"{pc(S('core_ew', 'cagr', 'out_of_sample'))}/năm. Khoảng cách này khó do ngẫu nhiên: khoảng tin cậy 90% "
+        f"{pc(S('core_ew', 'cagr', 'out_of_sample'))}/năm. Khoảng cách này khó có thể chỉ do ngẫu nhiên: khoảng tin cậy 90% "
         "của chênh lệch Sharpe nằm hẳn dưới 0.",
-        "Cách đơn giản nhất lại tốt nhất: chia đều có Sharpe ngoài mẫu cao nhất trong ba chiến lược "
+        "Cách đơn giản nhất lại tốt nhất trong ba chiến lược: chia đều có Sharpe ngoài mẫu cao nhất "
         f"({vn(S('core_ew', 'sharpe', 'out_of_sample'))}). Điều này khớp với nghiên cứu của DeMiguel, Garlappi & "
         "Uppal (2009) về danh mục chia đều.",
         "Không chiến lược nào thắng VN30INDEX ngoài mẫu "
@@ -707,7 +721,7 @@ def build(n: dict, created: str) -> list[plt.Figure]:
 
     # ===== Trang 2 — Dữ liệu & kiểm soát chất lượng =====
     p = Page(2, total, created)
-    p.h1("2. Dữ liệu và kiểm soát chất lượng")
+    p.h1("2. Bối cảnh thị trường và dữ liệu")
     mk0 = cfg["market"]
     p.h2("Bối cảnh thị trường")
     p.bullets([
@@ -778,7 +792,7 @@ def build(n: dict, created: str) -> list[plt.Figure]:
            f"{sc['momentum']['skip']} phiên trước, tức 12 tháng và bỏ tháng gần nhất. Low-vol ưu tiên mã có biến động "
            f"thấp trong {sc['low_vol']['window']} phiên. Mỗi mã cần ít nhất {sc['min_obs']} phiên dữ liệu hợp lệ. Sức "
            "dự báo được đo bằng hệ số thông tin (IC): tương quan hạng giữa tín hiệu cuối tháng và lợi suất tháng "
-           "sau.")
+           "sau. Chỉ momentum được dùng trong chiến lược; low-vol được đánh giá nhưng không đưa vào chiến lược.")
     ic = lambda s, side: (f"{vn(n[('ic', s, 'mean', side)], 3)} (t = {vn(n[('ic', s, 't_stat', side)])}, "  # noqa: E731
                           f"{int(n[('ic', s, 'n', side)])} tháng)")
     p.table(["Tín hiệu", "IC TB trong mẫu", "IC TB ngoài mẫu"],
@@ -814,7 +828,7 @@ def build(n: dict, created: str) -> list[plt.Figure]:
         ["Thanh toán", f"T+{mk['settlement_days']}: mua ngày T, bán được từ T+{mk['settlement_days']}"],
         ["Phí, thuế, trượt giá", f"Phí {pc(fees['buy_fee'])} mua / {pc(fees['sell_fee'])} bán; thuế bán "
                                  f"{pc(fees['sell_tax'])}; trượt {pc(bt['slippage'])} mỗi chiều"],
-        ["Thanh khoản", f"Mỗi mã mỗi phiên tối đa {pc(mk['liquidity']['max_pct_adv'], 0)} khối lượng giao dịch "
+        ["Thanh khoản", f"Mỗi mã mỗi phiên tối đa {pc(mk['liquidity']['max_pct_adv'], 0)} giá trị giao dịch "
                         f"bình quân {mk['liquidity']['adv_window']} phiên; phần chưa khớp thử lại tối đa "
                         f"{bt['retry_sessions']} phiên"],
         ["Thời điểm", "Tín hiệu ở đóng cửa cuối tháng, khớp ở đóng cửa phiên đầu tháng sau"],
@@ -828,13 +842,12 @@ def build(n: dict, created: str) -> list[plt.Figure]:
            "vì khi tín hiệu yếu, chi phí giao dịch có thể quyết định lãi hay lỗ.", weight="bold")
     nav_is, nav_oos = nav_series(n["is_nav"]), nav_series(n["oos_nav"])
     gaps = gap_runs(n["oos_nav"])
-    t_is = f"Trong mẫu {dmy(is_a)} → {dmy(is_b)}"
-    t_oos = f"Ngoài mẫu {dmy(oos_a)} → {dmy(oos_b)}"
+    t_is = f"Trong mẫu {period(n, 'in_sample')}"
+    t_oos = f"Ngoài mẫu {period(n, 'out_of_sample')}"
     p.advance(0.08)
     figure_pair(p, nav_is, nav_oos, gaps, (t_is + " (trục log)", t_oos), "NAV (tỷ đồng)", logy=True)
     p.caption(next(fig_no), "NAV sau chi phí, vốn đầu 10 tỷ đồng mỗi giai đoạn. " + nav_start_note(n)
-              + f" Ngoài mẫu: NAV khởi đầu {dmy(oos_a)}, lệnh đầu tiên khớp {dmy(n['oos_first_trade'])}. Chỉ số là "
-                "chỉ số giá (không gồm cổ tức); qua vùng xám chỉ số được nối thẳng.")
+              + " Chỉ số là chỉ số giá (không gồm cổ tức); qua vùng xám chỉ số được nối thẳng.")
     p.advance(0.12)
     dd = lambda d: {k: 100 * (s / s.cummax() - 1) for k, s in d.items()}  # noqa: E731
     figure_pair(p, dd(nav_is), dd(nav_oos), gaps, (t_is, t_oos), "Drawdown (%)")
@@ -900,8 +913,8 @@ def build(n: dict, created: str) -> list[plt.Figure]:
         "Trước khi mở dữ liệu ngoài mẫu, toàn bộ code và tham số được khóa bằng git tag pre-oos (commit "
         f"{n['tag_commit'][:7]}) và đẩy lên GitHub. Script ngoài mẫu tự từ chối chạy nếu code khác bản đã khóa, "
         "có thay đổi chưa lưu, hoặc đã từng chạy.",
-        f"Giai đoạn {iso_to_dmy(n['oos_period'])} được chạy đúng một lần ({dmy(n['oos_run'])}), gồm {n['oos_rebal']} "
-        "lần tái cân bằng. Kết quả được giữ nguyên. Mọi lần chạy, kể cả lần cho kết quả xấu, đều được ghi vào "
+        f"Giai đoạn ngoài mẫu {period(n, 'out_of_sample')} được chạy đúng một lần ({dmy(n['oos_run'])}), gồm "
+        f"{n['oos_rebal']} lần tái cân bằng; lệnh đầu tiên khớp {dmy(n['oos_first_trade'])}. Kết quả được giữ nguyên. Mọi lần chạy, kể cả lần cho kết quả xấu, đều được ghi vào "
         "nhật ký thử nghiệm.",
     ])
     p.h2("Giải thích sau khi chạy ngoài mẫu (mô tả, xấp xỉ)")
@@ -933,7 +946,7 @@ def build(n: dict, created: str) -> list[plt.Figure]:
         "Dùng báo cáo tài chính theo đúng ngày công bố để thêm nhân tố giá trị và chất lượng.",
         "Giảm vòng quay: vùng đệm khi đổi mã, tái cân bằng theo ngưỡng; kết hợp nhiều nhân tố.",
         "Kiểm tra tiếp trên dữ liệu thực từ 12/2026 với tham số khóa trước. Đây là nguồn bằng chứng ngoài mẫu mới duy "
-        "nhất, vì giai đoạn 2025 → 11/2026 đã được dùng.",
+        f"nhất, vì giai đoạn {period(n, 'out_of_sample')} đã được dùng.",
     ])
     p.h2("Điều tôi học được")
     p.bullets([
@@ -944,7 +957,7 @@ def build(n: dict, created: str) -> list[plt.Figure]:
     p.h2("Cách tái lập")
     p.para("1) Tải thủ công từ CafeF: lịch sử giá sàn HOSE theo năm → data/raw/cafef/; \"Thống kê đặt lệnh\" của "
            "VN30INDEX, VNINDEX theo năm → data/raw/cafef_index/ (tên file và các bước chi tiết trong README).", size=9.5)
-    p.para("2) Môi trường: conda create -n finance python=3.11; pip install -r requirements.txt.", size=9.5)
+    p.para("2) Môi trường: conda create -n finance python=3.11; conda activate finance; pip install -r requirements.txt.", size=9.5)
     p.para("3) Chạy theo thứ tự (mỗi lần chạy ghi một dòng vào logs/experiments.csv):", size=9.5)
     for cmd in ["python scripts/build_processed.py  ·  python scripts/data_quality_report.py",
                 "python scripts/signal_report.py  ·  risk_report.py  ·  portfolio_report.py  ·  risk_control_report.py",
