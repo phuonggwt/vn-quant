@@ -368,6 +368,9 @@ def parse_args():
 
 
 def main() -> None:
+    # Sửa sau OOS (2026-12-06): console Windows mặc định cp1252 không in được tiếng Việt → lần chạy 7b dừng ở
+    # print cuối (sau khi đã ghi xong mọi đầu ra). Không ảnh hưởng kết quả; không chạy lại.
+    sys.stdout.reconfigure(encoding="utf-8")
     args = parse_args()
     start, end = check_period(OOS_START, OOS_END, out_of_sample=args.out_of_sample)
 
