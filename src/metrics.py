@@ -280,6 +280,7 @@ TRIAL_RULES = {
     "m7a_survivorship": "ignore",
     "m7a_tearsheet": "ignore",
     "m7b_oos": "ignore",                # chạy ngoài mẫu 1 lần các chiến lược đã khai báo, không phải lần thử mới
+    "m7b_explain": "ignore",            # phân tích mô tả sau OOS, không phải chiến lược
 }
 TRIAL_SIGNALS = ("momentum", "low_vol")
 _UNIVERSES = ("core", "momentum")
