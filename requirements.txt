@@ -8,4 +8,5 @@ pyarrow==26.0.1
 openpyxl==3.1.5                    # đọc file Excel CafeF (src/loaders.py)
 pytest==9.2.0
 PyYAML==6.0.4
-# vnstock  (chưa cài trong env finance)
+# vnstock: KHÔNG dùng (dữ liệu tải thủ công từ CafeF, xem README.md mục 7); không cần cài.
+# Báo cáo PDF (scripts/make_report_pdf.py) chỉ dùng matplotlib (PdfPages), không cần thư viện PDF khác.
