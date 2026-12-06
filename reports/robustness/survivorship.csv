@@ -1,0 +1,5 @@
+strategy,universe,cagr,sharpe,vol,max_drawdown,total_return,names_mean,names_min
+core_ew,đúng (theo thời điểm),0.089249339,0.52254792,0.20336675,-0.39994077,0.3934433,30,30
+core_ew,SAI (danh sách cuối kỳ),0.11072452,0.61289947,0.20620952,-0.37733804,0.50312851,29.744681,29
+mom_erc,đúng (theo thời điểm),0.10461824,0.58572469,0.20636375,-0.40492559,0.47131114,15,15
+mom_erc,SAI (danh sách cuối kỳ),0.16847334,0.83113574,0.21540896,-0.28948061,0.82989162,15,15

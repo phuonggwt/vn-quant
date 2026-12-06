@@ -1,6 +1,6 @@
 # Báo cáo backtest — mốc 6 (TRONG MẪU)
 
-Tạo lúc 2026-12-05T22:23:27 bằng `scripts/backtest_report.py`, commit `345ac0d` (có thay đổi chưa commit).
+Tạo lúc 2026-12-06T09:04:50 bằng `scripts/backtest_report.py`, commit `7d1a03f` (có thay đổi chưa commit).
 
 - Giai đoạn: 2021-02-01 → 2024-12-31. Dữ liệu cắt ở 2024-12-31 ngay khi đọc; không dữ liệu nào sau ngày kết thúc đi vào phép tính.
 - Tái cân bằng: 47 lần, tín hiệu phiên cuối tháng 2021-01-29 → 2024-11-29, khớp ở close phiên đầu tháng sau 2021-02-01 → 2024-12-02. NAV bắt đầu 2021-01-29 = 10 tỷ đồng tiền mặt.
