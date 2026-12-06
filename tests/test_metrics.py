@@ -8,7 +8,9 @@ import pandas as pd
 import pytest
 
 from src.metrics import (
+    block_bootstrap,
     cagr,
+    circular_block_indices,
     calmar,
     count_trials,
     deflated_sharpe,
@@ -182,3 +184,50 @@ def test_count_trials_rules():
 def test_count_trials_on_project_log():
     log = pd.read_csv(ROOT / "logs" / "experiments.csv")
     assert count_trials(log)["n_trials"] == 12
+
+
+# ---------------------------------------------------------------------------
+# Bootstrap khối
+# ---------------------------------------------------------------------------
+
+
+def test_circular_block_indices_contiguous_and_wrap():
+    idx = circular_block_indices(10, 4, 50, np.random.default_rng(1))
+    assert idx.shape == (50, 10) and idx.min() >= 0 and idx.max() <= 9
+    for row in idx:
+        for k in range(0, 10, 4):                     # trong mỗi khối: liên tiếp, quay vòng mod n
+            blk = row[k:k + 4]
+            assert all((b - a) % 10 == 1 for a, b in zip(blk[:-1], blk[1:]))
+    with pytest.raises(ValueError):
+        circular_block_indices(10, 11, 5, np.random.default_rng(1))
+
+
+def test_block_bootstrap_reproducible_with_seed():
+    rng = np.random.default_rng(0)
+    df = pd.DataFrame(rng.normal(0.0005, 0.01, (300, 3)), columns=["a", "b", "c"])
+    t1 = block_bootstrap(df, 21, 500, seed=7, pairs=[("b", "a")])
+    t2 = block_bootstrap(df, 21, 500, seed=7, pairs=[("b", "a")])
+    pd.testing.assert_frame_equal(t1, t2)
+    assert not t1.equals(block_bootstrap(df, 21, 500, seed=8, pairs=[("b", "a")]))
+    assert set(t1["metric"]) == {"cagr", "sharpe", "sharpe_diff"}
+    assert (t1["lo"] <= t1["hi"]).all()
+    point = t1.set_index(["item", "metric"]).loc[("a", "sharpe"), "point"]
+    assert point == pytest.approx(sharpe(df["a"]))
+
+
+def test_block_bootstrap_constant_series_narrow():
+    const = pd.DataFrame({"a": np.full(252, 0.001)})
+    t = block_bootstrap(const, 21, 200, seed=1).set_index("metric")
+    assert t.loc["cagr", "hi"] - t.loc["cagr", "lo"] == pytest.approx(0.0, abs=1e-12)
+    assert t.loc["cagr", "point"] == pytest.approx(1.001 ** 252 - 1)
+    rng = np.random.default_rng(3)
+    tiny = pd.DataFrame({"a": 0.001 + rng.normal(0, 1e-6, 252)})
+    wide = pd.DataFrame({"a": 0.001 + rng.normal(0, 1e-2, 252)})
+    w_tiny = block_bootstrap(tiny, 21, 200, seed=1).set_index("metric").loc["cagr"]
+    w_wide = block_bootstrap(wide, 21, 200, seed=1).set_index("metric").loc["cagr"]
+    assert (w_tiny["hi"] - w_tiny["lo"]) < 1e-3 < (w_wide["hi"] - w_wide["lo"])
+
+
+def test_block_bootstrap_rejects_nan():
+    with pytest.raises(ValueError, match="NaN"):
+        block_bootstrap(pd.DataFrame({"a": [0.01, np.nan, 0.0]}), 1, 10, seed=1)

@@ -84,3 +84,40 @@ Chênh lệch (SAI − đúng):
 - Độ nhạy chi phí và thí nghiệm sống sót KHÔNG được dùng để chọn hay đổi chiến lược (ứng viên chính vẫn là (b)).
 
 Chi tiết: `reports/robustness/metrics.csv`, `dsr.csv`, `cost_sensitivity.csv`, `survivorship.csv`, `survivorship_universe.csv`. Lần chạy ghi 3 dòng vào `logs/experiments.csv` (m7a_metrics_dsr, m7a_cost_sensitivity, m7a_survivorship).
+
+## 6. Bootstrap khối (mốc 7c, sau OOS)
+
+*Thêm SAU khi chạy ngoài mẫu bằng `scripts/bootstrap_report.py` (commit `95fb7dc`, có thay đổi chưa commit, 2026-12-06T10:51:31). Chỉ đọc NAV sau chi phí đã commit (`reports/backtest/nav.csv`, `reports/out_of_sample/nav.csv`); không chạy lại backtest; không dùng để chọn.*
+
+Bootstrap khối vòng (Politis & Romano 1992): khối 21 phiên, 5000 lần, seed 20261206; ba chiến lược dùng chung chỉ số khối nên chênh lệch Sharpe giữ tương quan giữa các chiến lược. Khoảng tin cậy 90% theo phân vị. CAGR = Π(1 + r)^(252/n) − 1; Sharpe năm hóa, lãi suất phi rủi ro 0.
+
+**Trong mẫu** (2021-01-29 → 2024-12-31, 978 lợi suất ngày):
+
+| Chiến lược | Lợi suất năm hóa | KTC 90% | Sharpe | KTC 90% | P(Sharpe > 0) |
+|---|---|---|---|---|---|
+| (a) Core · chia đều | 8.92% | [-8.08%; 28.22%] | 0.52 | [-0.29; 1.37] | 86.50% |
+| (b) Momentum · ERC, nhắm vol 15% | 6.07% | [-7.04%; 20.56%] | 0.46 | [-0.36; 1.35] | 82.24% |
+| (c) Momentum · ERC | 10.46% | [-6.81%; 31.09%] | 0.59 | [-0.22; 1.46] | 87.98% |
+
+| Chênh lệch Sharpe | Ước lượng | KTC 90% | P(chênh > 0) |
+|---|---|---|---|
+| (b) − (a) | -0.07 | [-0.43; 0.29] | 38.48% |
+| (c) − (a) | 0.06 | [-0.28; 0.38] | 62.92% |
+
+**Ngoài mẫu** (2024-12-31 → 2026-11-27, 469 lợi suất ngày):
+
+| Chiến lược | Lợi suất năm hóa | KTC 90% | Sharpe | KTC 90% | P(Sharpe > 0) |
+|---|---|---|---|---|---|
+| (a) Core · chia đều | 13.72% | [-11.88%; 47.55%] | 0.74 | [-0.49; 2.22] | 83.18% |
+| (b) Momentum · ERC, nhắm vol 15% | 0.75% | [-22.14%; 30.67%] | 0.13 | [-1.13; 1.72] | 57.14% |
+| (c) Momentum · ERC | 11.18% | [-18.02%; 52.13%] | 0.58 | [-0.73; 2.11] | 76.34% |
+
+| Chênh lệch Sharpe | Ước lượng | KTC 90% | P(chênh > 0) |
+|---|---|---|---|
+| (b) − (a) | -0.61 | [-1.11; -0.10] | 2.40% |
+| (c) − (a) | -0.16 | [-0.69; 0.33] | 30.64% |
+
+- Khoảng tin cậy chứa 0 nghĩa là ở mức 90%, dữ liệu không phân biệt được giá trị đó với 0. Giai đoạn ngoài mẫu ngắn hơn nên khoảng rộng hơn.
+- Bootstrap khối giữ tự tương quan trong khối 21 phiên nhưng giả định tính dừng; không tính đến việc chọn chiến lược (xem DSR ở mục 2).
+
+Chi tiết: `reports/robustness/bootstrap.csv`. Log: `logs/experiments.csv`, experiment `m7c_bootstrap`.

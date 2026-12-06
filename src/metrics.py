@@ -281,6 +281,8 @@ TRIAL_RULES = {
     "m7a_tearsheet": "ignore",
     "m7b_oos": "ignore",                # chạy ngoài mẫu 1 lần các chiến lược đã khai báo, không phải lần thử mới
     "m7b_explain": "ignore",            # phân tích mô tả sau OOS, không phải chiến lược
+    "m7c_bootstrap": "ignore",          # bootstrap trên lợi suất đã có, không phải lần thử mới
+    "m7c_allocation": "ignore",         # bảng phân bổ mô tả
 }
 TRIAL_SIGNALS = ("momentum", "low_vol")
 _UNIVERSES = ("core", "momentum")
@@ -329,3 +331,68 @@ def count_trials(log: pd.DataFrame) -> dict:
         by_exp[row.experiment] = by_exp.get(row.experiment, 0) + len(new)
         trials |= found
     return {"n_trials": len(trials), "trials": sorted(trials, key=str), "by_experiment": by_exp}
+
+
+# ---------------------------------------------------------------------------
+# Bootstrap khối (mốc 7c)
+# ---------------------------------------------------------------------------
+
+
+def circular_block_indices(n: int, block: int, n_boot: int, rng: np.random.Generator) -> np.ndarray:
+    """Chỉ số bootstrap khối vòng (circular block bootstrap, Politis & Romano 1992): mỗi mẫu ghép ⌈n/block⌉ khối
+    độ dài `block` bắt đầu tại vị trí ngẫu nhiên đều trên 0 … n−1, quay vòng về đầu chuỗi, cắt còn n phần tử.
+    Trả mảng (n_boot, n)."""
+    if n < 2 or not 1 <= block <= n or n_boot < 1:
+        raise ValueError(f"Cần n ≥ 2, 1 ≤ block ≤ n, n_boot ≥ 1; nhận n={n}, block={block}, n_boot={n_boot}.")
+    n_blocks = -(-n // block)
+    starts = rng.integers(0, n, size=(n_boot, n_blocks))
+    idx = (starts[:, :, None] + np.arange(block)[None, None, :]) % n
+    return idx.reshape(n_boot, -1)[:, :n]
+
+
+def _cagr_sharpe(r: np.ndarray, ann: int) -> tuple[np.ndarray, np.ndarray]:
+    """CAGR và Sharpe năm hóa theo trục cuối của mảng lợi suất ngày (std ddof 1; std = 0 → Sharpe NaN)."""
+    n = r.shape[-1]
+    growth = np.prod(1.0 + r, axis=-1)
+    cagr_ = growth ** (ann / n) - 1.0
+    sd = r.std(axis=-1, ddof=1)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        sr = np.where(sd > 0, r.mean(axis=-1) / sd * np.sqrt(ann), np.nan)
+    return cagr_, sr
+
+
+def block_bootstrap(returns_df: pd.DataFrame, block: int, n_boot: int, seed: int, pairs=(), level: float = 0.90,
+                    ann: int = ANN) -> pd.DataFrame:
+    """Khoảng tin cậy bootstrap khối vòng cho CAGR và Sharpe của từng cột lợi suất ngày, và cho chênh lệch Sharpe
+    của các cặp (x, y) trong `pairs` (x − y). MỌI cột dùng chung một bộ chỉ số khối (giữ tương quan chéo).
+
+    returns_df: lợi suất ngày, không NaN. Khoảng theo phân vị ((1−level)/2, (1+level)/2).
+    Trả bảng: item, metric (cagr | sharpe | sharpe_diff), point (trên chuỗi gốc), lo, hi, median, prob_gt_0, n_obs.
+    """
+    if returns_df.isna().any().any():
+        raise ValueError("returns_df có NaN.")
+    if not 0 < level < 1:
+        raise ValueError(f"level phải trong (0, 1), nhận {level}.")
+    r = returns_df.to_numpy(dtype="float64").T                  # (k, n)
+    idx = circular_block_indices(r.shape[1], block, n_boot, np.random.default_rng(seed))
+    sample = r[:, idx]                                             # (k, n_boot, n)
+    cagr_b, sr_b = _cagr_sharpe(sample, ann)
+    cagr_0, sr_0 = _cagr_sharpe(r, ann)
+    q = [(1 - level) / 2, (1 + level) / 2]
+    cols = list(returns_df.columns)
+    rows = []
+
+    def add(item, metric, point, dist):
+        d = dist[~np.isnan(dist)]
+        lo, hi = (np.quantile(d, q) if len(d) else (np.nan, np.nan))
+        rows.append({"item": item, "metric": metric, "point": float(point), "lo": float(lo), "hi": float(hi),
+                     "median": float(np.median(d)) if len(d) else np.nan,
+                     "prob_gt_0": float((d > 0).mean()) if len(d) else np.nan, "n_obs": r.shape[1]})
+
+    for i, c in enumerate(cols):
+        add(c, "cagr", cagr_0[i], cagr_b[i])
+        add(c, "sharpe", sr_0[i], sr_b[i])
+    for x, y in pairs:
+        i, j = cols.index(x), cols.index(y)
+        add(f"{x}-{y}", "sharpe_diff", sr_0[i] - sr_0[j], sr_b[i] - sr_b[j])
+    return pd.DataFrame(rows)
